@@ -1,6 +1,14 @@
 /** Contrato comum a qualquer transporte de bytes do dispositivo. */
 export type TransportKind = 'web-serial' | 'mock'
 
+export interface SimulateHitOptions {
+  velocity?: number
+  /** Ângulo em graus, relativo ao CAL. Só o mock usa. */
+  yaw?: number
+  /** Inclinação em graus, relativa ao CAL. Só o mock usa. */
+  pitch?: number
+}
+
 export interface SerialTransport {
   readonly kind: TransportKind
   readonly writable: boolean
@@ -12,7 +20,7 @@ export interface SerialTransport {
   onData(listener: (chunk: string) => void): () => void
   onClose(listener: (reason: string) => void): () => void
   /** Só o transporte de demonstração implementa. */
-  simulateHit?(velocity?: number): void
+  simulateHit?(options?: SimulateHitOptions): void
 }
 
 export type SessionPhase =
@@ -27,6 +35,24 @@ export interface CalibrationInfo {
   active: boolean
   g?: [number, number, number]
   normG?: number
+  /** Yaw no instante do CAL (graus). O firmware zera a referência. */
+  yaw?: number
+  /** Pitch relativo ao CAL (graus). */
+  pitch?: number
+}
+
+/** Leitura ao vivo de orientação, respondida por `ORI?`. */
+export interface OrientationSample {
+  /** Graus em [-180, 180], relativo ao último CAL. */
+  yaw: number
+  /** Graus, relativo ao último CAL. */
+  pitch: number
+  /** Módulo da gravidade estimada; ~1.0 em repouso. */
+  normG?: number
+  /** O firmware congelou o yaw porque detectou a baqueta parada. */
+  still?: boolean
+  /** performance.now() da leitura no host. */
+  at: number
 }
 
 export interface DeviceStats {
@@ -53,6 +79,7 @@ export interface DeviceSessionStatus {
   clockSynced: boolean
   error?: string
   calibration?: CalibrationInfo
+  orientation?: OrientationSample
   stats?: DeviceStats
 }
 
@@ -66,6 +93,9 @@ export interface HitEvent {
    */
   time: number
   peakG?: number
+  /** Orientação no instante do golpe (graus, relativa ao CAL). */
+  yaw?: number
+  pitch?: number
   /** Timestamp do firmware em µs, com o wrap de 32 bits desembrulhado. */
   deviceTimeUs: number
 }
@@ -89,4 +119,6 @@ export interface CalibrationResult {
   device: string
   g: [number, number, number]
   normG: number
+  yaw?: number
+  pitch?: number
 }

@@ -1,5 +1,12 @@
 import { createContext } from 'react'
-import type { DeviceSessionStatus, HitEvent, LogEntry, Tuning } from './types'
+import type {
+  CalibrationResult,
+  DeviceSessionStatus,
+  HitEvent,
+  LogEntry,
+  SimulateHitOptions,
+  Tuning,
+} from './types'
 
 export type TransportMode = 'usb' | 'demo'
 
@@ -16,8 +23,12 @@ export interface SerialContextValue {
   disconnect: (slot: string) => Promise<void>
   /** Envia CAL para todas as placas prontas. Retorna quantas receberam. */
   calibrate: () => number
-  simulateHit: (slot: string, velocity?: number) => void
+  /** Pede uma leitura de yaw/pitch a todas as placas prontas. */
+  requestOrientation: () => number
+  simulateHit: (slot: string, options?: SimulateHitOptions) => void
   subscribeHits: (listener: (hit: HitEvent) => void) => () => void
+  /** Avisa quando um CAL termina de verdade (CAL ok). */
+  subscribeCalibrations: (listener: (result: CalibrationResult) => void) => () => void
 }
 
 export const SerialContext = createContext<SerialContextValue | null>(null)

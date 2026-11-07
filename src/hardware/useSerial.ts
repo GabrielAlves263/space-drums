@@ -11,6 +11,8 @@ export function useSerial(): SerialContextValue {
 export interface HitPulse {
   velocity: number
   nonce: number
+  /** Golpe completo: o mapeamento precisa de device/yaw/pitch. */
+  hit: HitEvent
 }
 
 /**
@@ -28,7 +30,7 @@ export function useHitPulse(deviceId?: string): HitPulse | null {
       subscribeHits((hit: HitEvent) => {
         if (deviceId && hit.device !== deviceId) return
         nonce.current += 1
-        setPulse({ velocity: hit.velocity, nonce: nonce.current })
+        setPulse({ velocity: hit.velocity, nonce: nonce.current, hit })
       }),
     [subscribeHits, deviceId],
   )

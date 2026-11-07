@@ -15,6 +15,7 @@ import type {
   DeviceSessionStatus,
   HitEvent,
   SerialTransport,
+  SimulateHitOptions,
   Tuning,
 } from './types'
 
@@ -22,7 +23,9 @@ const PING_INTERVAL_MS = 4000
 /** Depois de abrir a porta a placa reinicia; espera o boot antes de pingar. */
 const PING_BURST_DELAYS = [900, 1800, 2800, 4000]
 const STALE_AFTER_MS = 12000
-const CAL_WATCHDOG_MS = 4500
+const CAL_WATCHDOG_MS = 6000
+/** Janela em que um ORI? antigo (enviado antes do CAL ok) é descartado. */
+const CAL_ORI_SETTLE_MS = 300
 
 export interface DeviceSessionCallbacks {
   onStatus: (status: DeviceSessionStatus) => void
@@ -65,6 +68,7 @@ export class DeviceSession {
   private lastPongAt = 0
   private openedAt = 0
   private helloRetries = 0
+  private lastCalOkAt = 0
 
   constructor(
     slot: string,
@@ -145,7 +149,8 @@ export class DeviceSession {
 
   calibrate(): boolean {
     if (!this.isReady) return false
-    this.patch({ calibration: { active: true } })
+    // Erro de uma tentativa anterior não pode continuar aparecendo no painel.
+    this.patch({ calibration: { active: true }, error: undefined })
     this.send(commands.calibrate())
     this.schedule(() => {
       if (!this.status.calibration?.active) return
@@ -159,9 +164,14 @@ export class DeviceSession {
     if (this.isReady) this.send(commands.stat())
   }
 
-  simulateHit(velocity?: number): boolean {
+  /** Leitura pontual de yaw/pitch para o painel de mapeamento. */
+  requestOrientation(): void {
+    if (this.isReady) this.send(commands.orientation())
+  }
+
+  simulateHit(options?: SimulateHitOptions): boolean {
     if (!this.transport.simulateHit) return false
-    this.transport.simulateHit(velocity)
+    this.transport.simulateHit(options)
     return true
   }
 
@@ -220,7 +230,7 @@ export class DeviceSession {
         break
 
       case 'calStart':
-        this.patch({ calibration: { active: true } })
+        this.patch({ calibration: { active: true }, error: undefined })
         this.log('info', `calibrando com ${message.samples} amostras`)
         break
 
@@ -229,15 +239,51 @@ export class DeviceSession {
           active: false,
           g: message.g,
           normG: message.normG,
+          yaw: message.yaw,
+          pitch: message.pitch,
         }
-        this.patch({ calibration })
+        const now = performance.now()
+        this.lastCalOkAt = now
+        // O firmware zerou a referência: reflete isso na hora no painel, sem
+        // esperar o próximo ORI? (que pode levar até 250 ms).
+        this.patch({
+          calibration,
+          error: undefined,
+          ...(message.yaw !== undefined && message.pitch !== undefined
+            ? {
+                orientation: {
+                  yaw: message.yaw,
+                  pitch: message.pitch,
+                  normG: message.normG,
+                  at: now,
+                },
+              }
+            : {}),
+        })
         this.callbacks.onCalibration?.({
           device: this.status.device,
           g: message.g,
           normG: message.normG,
+          yaw: message.yaw,
+          pitch: message.pitch,
         })
         break
       }
+
+      case 'orientation':
+        // Uma resposta ORI? enviada antes do CAL ok pode chegar depois dele e
+        // devolver o yaw antigo por um instante. Ignora essa janela curta.
+        if (performance.now() - this.lastCalOkAt < CAL_ORI_SETTLE_MS) break
+        this.patch({
+          orientation: {
+            yaw: message.yaw,
+            pitch: message.pitch,
+            normG: message.normG,
+            still: message.still,
+            at: performance.now(),
+          },
+        })
+        break
 
       case 'pong':
         this.handlePong(message.seq, message.timeUs)
@@ -280,6 +326,8 @@ export class DeviceSession {
       velocity: message.velocity,
       time,
       peakG: message.peakG,
+      yaw: message.yaw,
+      pitch: message.pitch,
       deviceTimeUs,
     }
 
@@ -428,8 +476,10 @@ export class DeviceSession {
   }
 
   private log(direction: 'in' | 'out' | 'info', text: string): void {
-    // PONG a cada 4 s polui o painel sem informar nada.
+    // PONG a cada 4 s e ORI? a cada 250 ms poluem o painel sem informar nada.
     if (direction === 'in' && text.startsWith('PONG')) return
+    if (direction === 'in' && text.startsWith('ORI ')) return
+    if (direction === 'out' && text === 'ORI?') return
     this.callbacks.onLog?.(direction, text)
   }
 }

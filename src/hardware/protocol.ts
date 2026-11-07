@@ -16,9 +16,24 @@ export type DeviceMessage =
       sampleRate: number
     }
   | { type: 'ready' }
-  | { type: 'hit'; device: string; velocity: number; timeUs: number; peakG?: number }
+  | {
+      type: 'hit'
+      device: string
+      velocity: number
+      timeUs: number
+      peakG?: number
+      yaw?: number
+      pitch?: number
+    }
   | { type: 'calStart'; samples: number }
-  | { type: 'calOk'; g: [number, number, number]; normG: number }
+  | {
+      type: 'calOk'
+      g: [number, number, number]
+      normG: number
+      yaw?: number
+      pitch?: number
+    }
+  | { type: 'orientation'; yaw: number; pitch: number; normG?: number; still: boolean }
   | { type: 'pong'; seq: string; timeUs: number }
   | { type: 'cfg'; tuning: Tuning }
   | { type: 'stat'; stats: DeviceStats }
@@ -78,12 +93,16 @@ function parseHit(line: string, fallbackDevice: string): DeviceMessage | null {
   if (!Number.isFinite(velocity) || !Number.isFinite(timeUs)) return null
 
   const peak = num(kv.peak)
+  const yaw = num(kv.yaw)
+  const pitch = num(kv.pitch)
   return {
     type: 'hit',
     device: kv.d || fallbackDevice,
     velocity: clamp(Math.round(velocity), 0, 127),
     timeUs: Math.max(0, timeUs),
     peakG: Number.isFinite(peak) ? peak : undefined,
+    yaw: Number.isFinite(yaw) ? yaw : undefined,
+    pitch: Number.isFinite(pitch) ? pitch : undefined,
   }
 }
 
@@ -137,7 +156,28 @@ export function parseLine(
       Number.isFinite(parts[1]) ? parts[1] : 0,
       Number.isFinite(parts[2]) ? parts[2] : 0,
     ]
-    return { type: 'calOk', g, normG: num(kv['|g|'], Math.hypot(...g)) }
+    const yaw = num(kv.yaw)
+    const pitch = num(kv.pitch)
+    return {
+      type: 'calOk',
+      g,
+      normG: num(kv['|g|'], Math.hypot(...g)),
+      yaw: Number.isFinite(yaw) ? yaw : undefined,
+      pitch: Number.isFinite(pitch) ? pitch : undefined,
+    }
+  }
+
+  if (line.startsWith('ORI')) {
+    // ORI yaw=-12.4 pitch=3.1 |g|=0.998 still=0
+    const kv = parseKv(line)
+    const normG = num(kv['|g|'])
+    return {
+      type: 'orientation',
+      yaw: num(kv.yaw, 0),
+      pitch: num(kv.pitch, 0),
+      normG: Number.isFinite(normG) ? normG : undefined,
+      still: kv.still === '1' || kv.still === 'true',
+    }
   }
 
   if (line.startsWith('PONG')) {
@@ -190,6 +230,7 @@ export const commands = {
     `win=${Math.round(tuning.windowMs)} jerk=${tuning.jerkG.toFixed(3)}`,
   calibrate: () => 'CAL',
   stat: () => 'STAT?',
+  orientation: () => 'ORI?',
 }
 
 // ---------------------------------------------------------------------------

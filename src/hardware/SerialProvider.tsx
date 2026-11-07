@@ -3,7 +3,14 @@ import type { ReactNode } from 'react'
 import { DeviceSession } from './DeviceSession'
 import { SerialContext, type SerialContextValue, type TransportMode } from './serialContext'
 import { DEFAULT_TUNING } from './tuning'
-import type { CalibrationResult, DeviceSessionStatus, HitEvent, LogEntry, Tuning } from './types'
+import type {
+  CalibrationResult,
+  DeviceSessionStatus,
+  HitEvent,
+  LogEntry,
+  SimulateHitOptions,
+  Tuning,
+} from './types'
 import { MockTransport } from './transports/mock'
 import { WebSerialTransport } from './transports/webSerial'
 import { isWebSerialSupported } from './transports/webSerialApi'
@@ -20,6 +27,7 @@ export function SerialProvider({ children }: { children: ReactNode }) {
 
   const sessionMap = useRef(new Map<string, DeviceSession>())
   const hitListeners = useRef(new Set<(hit: HitEvent) => void>())
+  const calibrationListeners = useRef(new Set<(result: CalibrationResult) => void>())
   const tuningRef = useRef(tuning)
   const tuningTimers = useRef(new Map<string, number>())
 
@@ -59,8 +67,14 @@ export function SerialProvider({ children }: { children: ReactNode }) {
         onStatus: handleStatus,
         onHit: handleHit,
         onLog: (direction, text) => pushLog(slot, direction, text),
-        onCalibration: (result: CalibrationResult) =>
-          pushLog(slot, 'info', `calibração ok |g|=${result.normG.toFixed(3)}`),
+        onCalibration: (result: CalibrationResult) => {
+          const orientation =
+            result.yaw !== undefined && result.pitch !== undefined
+              ? ` yaw=${result.yaw.toFixed(1)} pitch=${result.pitch.toFixed(1)}`
+              : ''
+          pushLog(slot, 'info', `calibração ok |g|=${result.normG.toFixed(3)}${orientation}`)
+          for (const listener of calibrationListeners.current) listener(result)
+        },
       })
 
       sessionMap.current.set(slot, session)
@@ -123,8 +137,19 @@ export function SerialProvider({ children }: { children: ReactNode }) {
     return count
   }, [])
 
-  const simulateHit = useCallback((slot: string, velocity?: number) => {
-    sessionMap.current.get(slot)?.simulateHit(velocity)
+  const requestOrientation = useCallback(() => {
+    let count = 0
+    for (const session of sessionMap.current.values()) {
+      if (session.isReady) {
+        session.requestOrientation()
+        count++
+      }
+    }
+    return count
+  }, [])
+
+  const simulateHit = useCallback((slot: string, options?: SimulateHitOptions) => {
+    sessionMap.current.get(slot)?.simulateHit(options)
   }, [])
 
   const subscribeHits = useCallback((listener: (hit: HitEvent) => void) => {
@@ -133,6 +158,16 @@ export function SerialProvider({ children }: { children: ReactNode }) {
       hitListeners.current.delete(listener)
     }
   }, [])
+
+  const subscribeCalibrations = useCallback(
+    (listener: (result: CalibrationResult) => void) => {
+      calibrationListeners.current.add(listener)
+      return () => {
+        calibrationListeners.current.delete(listener)
+      }
+    },
+    [],
+  )
 
   useEffect(() => {
     const map = sessionMap.current
@@ -156,8 +191,10 @@ export function SerialProvider({ children }: { children: ReactNode }) {
       connect,
       disconnect,
       calibrate,
+      requestOrientation,
       simulateHit,
       subscribeHits,
+      subscribeCalibrations,
     }),
     [
       supported,
@@ -170,8 +207,10 @@ export function SerialProvider({ children }: { children: ReactNode }) {
       connect,
       disconnect,
       calibrate,
+      requestOrientation,
       simulateHit,
       subscribeHits,
+      subscribeCalibrations,
     ],
   )
 

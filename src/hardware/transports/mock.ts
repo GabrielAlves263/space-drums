@@ -1,8 +1,8 @@
-import type { SerialTransport } from '../types'
+import type { SerialTransport, SimulateHitOptions } from '../types'
 import { DEFAULT_TUNING } from '../tuning'
 import type { Tuning } from '../types'
 
-const FW_VERSION = '0.1.0'
+const FW_VERSION = '0.2.0'
 const BOOT_DELAY_MS = 120
 const REPLY_DELAY_MS = 4
 const CAL_DURATION_MS = 1100
@@ -26,6 +26,8 @@ export class MockTransport implements SerialTransport {
   private timers = new Set<number>()
   private tuning: Tuning = { ...DEFAULT_TUNING }
   private hits = 0
+  private yaw = 0
+  private pitch = 0
 
   constructor(device = 'left') {
     this.device = device
@@ -70,11 +72,11 @@ export class MockTransport implements SerialTransport {
   }
 
   /** Injeta um golpe, como se a baqueta tivesse batido. */
-  simulateHit(velocity?: number): void {
+  simulateHit(options: SimulateHitOptions = {}): void {
     if (!this.opened) return
 
     const v = clamp(
-      Math.round(velocity ?? 28 + Math.random() * 95),
+      Math.round(options.velocity ?? 28 + Math.random() * 95),
       1,
       127,
     )
@@ -83,9 +85,13 @@ export class MockTransport implements SerialTransport {
     const t = Math.pow(v / 127, 1 / 0.6)
     const peak = this.tuning.thresholdG + t * (6.0 - this.tuning.thresholdG)
 
+    if (options.yaw !== undefined) this.yaw = clamp(options.yaw, -180, 180)
+    if (options.pitch !== undefined) this.pitch = clamp(options.pitch, -90, 90)
+
     this.hits++
     this.emit(
-      `HIT d=${this.device} v=${v} t=${this.micros()} peak=${peak.toFixed(2)}`,
+      `HIT d=${this.device} v=${v} t=${this.micros()} peak=${peak.toFixed(2)} ` +
+        `yaw=${this.yaw.toFixed(1)} pitch=${this.pitch.toFixed(1)}`,
       false,
     )
   }
@@ -139,8 +145,14 @@ export class MockTransport implements SerialTransport {
       case 'CAL':
         this.emit('CAL start n=400')
         this.later(() => {
-          this.emit('CAL ok g=0.021,-0.004,0.998 |g|=0.998')
+          this.yaw = 0
+          this.pitch = 0
+          this.emit('CAL ok g=0.021,-0.004,0.998 |g|=0.998 yaw=0.0 pitch=0.0')
         }, CAL_DURATION_MS)
+        return
+
+      case 'ORI?':
+        this.emit(`ORI yaw=${this.yaw.toFixed(1)} pitch=${this.pitch.toFixed(1)} |g|=1.000`)
         return
 
       case 'STAT?': {
