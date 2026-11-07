@@ -48,8 +48,11 @@ o navegador não suporta.
 - acelerômetro em **±8 g** (4096 LSB/g), porque ±2 g saturava os golpes;
 - detecção no dispositivo: gravidade como vetor EMA, jerk gate, pico em janela de 120 ms,
   refratário de 45 ms e timestamp interpolado;
-- calibração não bloqueante (`CAL`) que adota a pose atual como referência de gravidade;
-- protocolo de linhas terminadas em `\n`, com comandos `PING`, `HELLO`, `CFG`, `CAL` e `STAT?`.
+- calibração não bloqueante (`CAL`) que adota a pose atual como referência de gravidade,
+  zera o yaw e grava o bias do giroscópio;
+- orientação estimada no firmware: `yaw` integra a componente do giroscópio no eixo vertical
+  e `pitch` é a inclinação do eixo da baqueta; ambos vão no `HIT` e podem ser lidos com `ORI?`;
+- protocolo de linhas terminadas em `\n`, com comandos `PING`, `HELLO`, `CFG`, `CAL`, `ORI?` e `STAT?`.
 
 Circuito, ligações e detalhes do protocolo: [HELP.md](HELP.md).
 
@@ -65,7 +68,7 @@ Circuito, ligações e detalhes do protocolo: [HELP.md](HELP.md).
 
 ## Dashboard
 
-Shell único (`DashboardLayout`) com 3 painéis no lado direito, trocados pelos ícones do topo:
+Shell único (`DashboardLayout`) com 4 painéis no lado direito, trocados pelos ícones do topo:
 
 - **Connect** (`components/connect`) — 3 slots (baqueta esquerda, direita e pedal), modo USB/Demo,
   status do handshake (firmware, IMU, escala, RTT, sincronismo de clock), calibração e log de
@@ -76,13 +79,45 @@ Shell único (`DashboardLayout`) com 3 painéis no lado direito, trocados pelos 
   por peça em `localStorage`.
 - **Metronome** (`components/metronome`) — 4/4, BPM (padrão 90), play com clique no downbeat,
   +/- e reset, com agendamento por look-ahead no `AudioContext`.
+- **Mapeamento** (`components/mapping` + `src/mapping`) — escolhe como o golpe vira peça
+  (`selected`, `yaw` ou `camera`), envia `CAL` para “centralizar na caixa”, mostra yaw/pitch ao vivo
+  e os setores angulares; no modo Demo, simula golpes no centro de cada setor.
 
 No palco central, a bateria é clicável: escolher uma peça pelo hotspot toca o sample correspondente
-e define qual peça o próximo golpe físico vai disparar. O botão **Recalibrar Posição** envia `CAL`
-a todos os dispositivos conectados.
+e define a peça de fallback. O flash do golpe segue a peça **identificada** pelo mapeamento.
+O botão **Recalibrar Posição** envia `CAL` a todos os dispositivos conectados.
 
-Um golpe recebido (`HIT d=... v=... t=...`) é convertido do relógio do dispositivo para
-`performance.now()`, compensando a latência de saída do áudio.
+Um golpe recebido (`HIT d=... v=... t=... yaw=... pitch=...`) é convertido do relógio do
+dispositivo para `performance.now()`, compensando a latência de saída do áudio.
+
+### Mapeamento por orientação (modo A, temporário)
+
+Enquanto o módulo de câmera (modo C) não chega, o app consegue escolher a peça pelo **yaw** da
+baqueta, atrás de uma fonte de mapeamento:
+
+| Fonte | Como decide |
+|---|---|
+| `selected` | Sempre a peça do seletor (comportamento antigo, padrão). |
+| `yaw` | Setores angulares: crash `[-180,-60)`, hi-hat `[-60,-20)`, caixa `[-20,20]`, tom `[20,180]`. O pedal sempre toca bumbo. |
+| `camera` | Reservado para o módulo de câmera; hoje cai na peça selecionada. |
+
+Fluxo de teste: painel **Conectar** → modo **Demo** → conectar uma baqueta → painel
+**Mapeamento** → fonte **Orientação (A)** → **Centralizar na caixa** → usar os botões
+“simular golpes”. No hardware, **aponte as duas baquetas para a caixa e pare antes de clicar**:
+o `CAL` começa no clique, usa um bloco de 300 ms para confirmar que o sinal está estável e só
+então coleta 1 s de amostras. O critério é a **estabilidade** (desvio-padrão e diferença entre
+as metades da janela), não o valor absoluto — assim um bias grande do giroscópio não impede a
+calibração. Se houver movimento, o painel mostra `ERR cal moving` e a referência anterior é
+mantida.
+
+O yaw é a **taxa de azimute do eixo da baqueta**, não a componente bruta do giroscópio na
+vertical: com a baqueta inclinada, girar o punho em torno dela (roll) não muda mais o yaw.
+Com a baqueta parada, o firmware **congela o yaw** e reajusta o bias lentamente (zero-rate
+update, τ ≈ 2 s), então o valor não fica andando sozinho. O `ORI` inclui `still=1` nesse estado.
+
+O yaw **deriva** com o tempo (é a mesma limitação do projeto de referência): recalibre a cada
+2–3 min. O modo A existe para validar a integração e a experiência; o modo C substitui apenas a
+fonte de mapeamento, sem refazer o resto.
 
 ## Estrutura
 
@@ -104,6 +139,7 @@ src/
     metronome/         # painel + useMetronome
   hardware/            # protocolo, DeviceSession, sincronismo de clock, transportes (webSerial, mock)
   audio/               # AudioContext, engine, banco de amostras e hooks de playback
+  mapping/             # fonte de mapeamento, setores de yaw, classificação e persistência
   settings/            # peças, preferências por peça e persistência
   shared/              # ui (button, input, card, select) e lib (cn)
   mocks/               # slots de dispositivo e nomes de kit
@@ -124,7 +160,10 @@ Para usar gravações reais, basta substituir os `.wav` e atualizar os rótulos 
 ## Limitações conhecidas
 
 - Autenticação e persistência de usuário são simuladas; não há backend.
-- Um dispositivo toca a **peça selecionada** no seletor — ainda não existe roteamento peça ↔ dispositivo.
+- O modo `yaw` (A) sofre **gyro drift**: funciona por poucos minutos e exige recalibração.
+  Ele é temporário até o módulo de câmera (C) entrar.
+- O módulo de câmera ainda não está implementado; a fonte `camera` cai na peça selecionada.
+- O kit atual não tem **ride**: o lado direito do yaw inteiro vira tom.
 - O Threshold é configurado por peça, mas hoje é enviado a todas as placas conectadas.
 - O seletor de **Kit** ainda é decorativo: não altera os samples por peça.
 - Web Serial só funciona em Chromium no desktop, em `localhost` ou HTTPS.
@@ -133,9 +172,11 @@ Para usar gravações reais, basta substituir os `.wav` e atualizar os rótulos 
 
 ## Próximos passos
 
+- [ ] Implementar o módulo de câmera (`docs/camera-integration.md`) e a fonte `camera`
+- [ ] Aposentar o modo `yaw` quando a câmera estiver validada
 - [ ] Roteamento peça ↔ dispositivo (duas baquetas e pedal independentes)
 - [ ] Kits funcionais (conjunto de samples por kit)
 - [ ] Validar latência e drift de clock em sessões longas no hardware real
-- [ ] Testes automatizados do protocolo, da sessão e do firmware
+- [ ] Testes automatizados do protocolo, da sessão, do classificador e do firmware
 - [ ] Upload de `.wav` e presets por usuário
 - [ ] Auth real + backend
