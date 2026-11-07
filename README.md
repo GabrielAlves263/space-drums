@@ -38,7 +38,7 @@ Shell único (`DashboardLayout`) com 3 estados no painel direito, trocados pelos
 
 - **Connect** (`components/connect`) — conectar baquetas/pedal (mock em memória, bateria escurecida).
 - **Sample** (`components/sample`) — selects de kit/peça/sample + sliders Volume, Threshold, Pitch, Panning.
-- **Metronome** (`components/metronome`) — dots, 4/4, BPM (default 232), play com beep WebAudio, +/- e reset.
+- **Metronome** (`components/metronome`) — dots, 4/4, BPM (default 90), play com beep WebAudio, +/- e reset.
 
 ## Estrutura
 

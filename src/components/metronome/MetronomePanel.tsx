@@ -65,7 +65,7 @@ export function MetronomePanel() {
         <button
           aria-label="Resetar"
           onClick={() => {
-            setBpm(232)
+            setBpm(90)
             setPlaying(false)
           }}
           className="flex h-14 w-14 items-center justify-center rounded-full border border-card-border text-neutral-200 hover:bg-white/5 cursor-pointer"
