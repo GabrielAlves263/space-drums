@@ -1,0 +1,78 @@
+import { isPieceId } from '@/settings/pieces'
+import {
+  DEFAULT_YAW_SECTORS,
+  type MappingSettings,
+  type MappingSource,
+  type YawSector,
+} from './yawZones'
+
+const STORAGE_KEY = 'spacedrums:mapping:v1'
+
+const SOURCES: MappingSource[] = ['selected', 'yaw', 'camera']
+
+export function createDefaultMappingSettings(): MappingSettings {
+  return {
+    source: 'selected',
+    sectors: DEFAULT_YAW_SECTORS.map((sector) => ({ ...sector })),
+    lastCalibrationAt: null,
+  }
+}
+
+function parseSector(value: unknown): YawSector | null {
+  if (typeof value !== 'object' || value === null) return null
+  const candidate = value as Partial<YawSector>
+
+  if (typeof candidate.piece !== 'string' || !isPieceId(candidate.piece)) return null
+  if (typeof candidate.start !== 'number' || !Number.isFinite(candidate.start)) return null
+  if (typeof candidate.end !== 'number' || !Number.isFinite(candidate.end)) return null
+  if (candidate.start < -180 || candidate.end > 180 || candidate.start >= candidate.end) {
+    return null
+  }
+
+  return { piece: candidate.piece, start: candidate.start, end: candidate.end }
+}
+
+function parseSectors(value: unknown): YawSector[] | null {
+  if (!Array.isArray(value)) return null
+  const sectors = value.map(parseSector)
+  if (sectors.some((sector) => sector === null)) return null
+  if (sectors.length === 0) return null
+  return sectors as YawSector[]
+}
+
+export function loadMappingSettings(): MappingSettings {
+  const defaults = createDefaultMappingSettings()
+
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return defaults
+
+    const parsed = JSON.parse(raw) as Partial<MappingSettings>
+
+    const source = SOURCES.includes(parsed.source as MappingSource)
+      ? (parsed.source as MappingSource)
+      : defaults.source
+
+    return {
+      source,
+      sectors: parseSectors(parsed.sectors) ?? defaults.sectors,
+      lastCalibrationAt:
+        typeof parsed.lastCalibrationAt === 'number' &&
+        Number.isFinite(parsed.lastCalibrationAt) &&
+        parsed.lastCalibrationAt > 0
+          ? parsed.lastCalibrationAt
+          : null,
+    }
+  } catch {
+    // Storage bloqueado ou JSON inválido: segue com os padrões.
+    return defaults
+  }
+}
+
+export function saveMappingSettings(settings: MappingSettings): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
+  } catch {
+    /* modo privado / storage cheio */
+  }
+}

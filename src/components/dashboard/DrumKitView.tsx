@@ -1,4 +1,5 @@
 import { useHitPulse } from '@/hardware/useSerial'
+import { useMapping } from '@/mapping/useMapping'
 import { PIECES, type PieceId } from '@/settings/pieces'
 import { cn } from '@/shared/lib'
 
@@ -12,6 +13,10 @@ export function DrumKitView({
   onSelect: (piece: PieceId) => void
 }) {
   const pulse = useHitPulse()
+  const { classify } = useMapping()
+
+  // O flash segue a peça identificada pelo mapeamento, não a peça do seletor.
+  const flashPiece = pulse ? classify(pulse.hit, selected).piece : null
 
   return (
     <div className="flex min-h-[320px] flex-1 items-center justify-center p-4 sm:p-8">
@@ -50,10 +55,13 @@ export function DrumKitView({
                   : 'border-white/0 bg-white/0 hover:border-white/30 hover:bg-white/10',
               )}
             >
-              {isSelected && pulse && (
+              {piece.id === flashPiece && pulse && (
                 <span
                   key={pulse.nonce}
-                  className="hit-flash pointer-events-none absolute -inset-2 rounded-full border-2 border-accent"
+                  className={cn(
+                    'hit-flash pointer-events-none absolute -inset-2 rounded-full border-2',
+                    isSelected ? 'border-accent' : 'border-gold',
+                  )}
                 />
               )}
 

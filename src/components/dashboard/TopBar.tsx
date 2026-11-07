@@ -1,13 +1,13 @@
 import { AudioLines, Bluetooth, Settings, SlidersHorizontal } from 'lucide-react'
 import { cn } from '@/shared/lib'
 
-export type PanelId = 'connect' | 'sample' | 'metronome'
+export type PanelId = 'connect' | 'sample' | 'metronome' | 'mapping'
 
-const items: { id: PanelId | 'settings'; icon: typeof Bluetooth; label: string }[] = [
+const items: { id: PanelId; icon: typeof Bluetooth; label: string }[] = [
   { id: 'connect', icon: Bluetooth, label: 'Conectar' },
   { id: 'sample', icon: SlidersHorizontal, label: 'Sample' },
   { id: 'metronome', icon: AudioLines, label: 'Metrônomo' },
-  { id: 'settings', icon: Settings, label: 'Ajustes' },
+  { id: 'mapping', icon: Settings, label: 'Mapeamento' },
 ]
 
 export function TopBar({
@@ -30,7 +30,7 @@ export function TopBar({
               key={id}
               title={label}
               aria-label={label}
-              onClick={() => id !== 'settings' && onChange(id as PanelId)}
+              onClick={() => onChange(id)}
               className={cn(
                 'flex h-9 w-9 items-center justify-center rounded-lg border text-neutral-400 transition-colors cursor-pointer',
                 isActive

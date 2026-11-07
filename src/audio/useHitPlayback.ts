@@ -2,28 +2,31 @@ import { useEffect, useRef } from 'react'
 import type { PieceId } from '@/settings/pieces'
 import { useSampleSettings } from '@/settings/useSampleSettings'
 import { useSerial } from '@/hardware/useSerial'
+import { useMapping } from '@/mapping/useMapping'
 import { useAudio } from './useAudio'
 
 /**
  * Liga os golpes que chegam da placa ao motor de áudio.
- * A inscrição é feita uma vez; peça e ajustes são lidos de um ref para não
- * reassinar a cada mudança de slider.
+ * A inscrição é feita uma vez; peça, ajustes e fonte de mapeamento são lidos de
+ * um ref para não reassinar a cada mudança de slider.
  */
 export function useHitPlayback(piece: PieceId): void {
   const { engine } = useAudio()
   const { subscribeHits } = useSerial()
   const { settings } = useSampleSettings()
+  const { classify } = useMapping()
 
-  const current = useRef({ piece, settings })
+  const current = useRef({ piece, settings, classify })
   useEffect(() => {
-    current.current = { piece, settings }
+    current.current = { piece, settings, classify }
   })
 
   useEffect(
     () =>
       subscribeHits((hit) => {
         const active = current.current
-        const config = active.settings[active.piece]
+        const decision = active.classify(hit, active.piece)
+        const config = active.settings[decision.piece]
 
         engine.play(config.sampleId, {
           velocity: hit.velocity,

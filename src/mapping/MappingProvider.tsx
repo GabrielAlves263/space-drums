@@ -1,0 +1,68 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
+import { useSerial } from '@/hardware/useSerial'
+import type { HitEvent } from '@/hardware/types'
+import type { PieceId } from '@/settings/pieces'
+import { loadMappingSettings, saveMappingSettings } from './mappingConfig'
+import { MappingContext, type MappingContextValue } from './mappingContext'
+import {
+  DEFAULT_YAW_SECTORS,
+  classifyHit,
+  type MappingSource,
+  type YawSector,
+} from './yawZones'
+
+export function MappingProvider({ children }: { children: ReactNode }) {
+  const { subscribeCalibrations } = useSerial()
+  const [settings, setSettings] = useState(loadMappingSettings)
+
+  useEffect(() => {
+    saveMappingSettings(settings)
+  }, [settings])
+
+  // Só marca a calibração quando o firmware confirma com CAL ok. Firmware
+  // antigo não manda yaw, então não serve para o modo A.
+  useEffect(
+    () =>
+      subscribeCalibrations((result) => {
+        if (result.yaw === undefined) return
+        setSettings((prev) => ({ ...prev, lastCalibrationAt: Date.now() }))
+      }),
+    [subscribeCalibrations],
+  )
+
+  const setSource = useCallback((source: MappingSource) => {
+    setSettings((prev) => ({ ...prev, source }))
+  }, [])
+
+  const setSectors = useCallback((sectors: YawSector[]) => {
+    setSettings((prev) => ({ ...prev, sectors }))
+  }, [])
+
+  const resetSectors = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      sectors: DEFAULT_YAW_SECTORS.map((sector) => ({ ...sector })),
+    }))
+  }, [])
+
+  const classify = useCallback(
+    (hit: HitEvent, fallbackPiece: PieceId) => classifyHit(hit, settings, fallbackPiece),
+    [settings],
+  )
+
+  const value = useMemo<MappingContextValue>(
+    () => ({
+      source: settings.source,
+      sectors: settings.sectors,
+      lastCalibrationAt: settings.lastCalibrationAt,
+      setSource,
+      setSectors,
+      resetSectors,
+      classify,
+    }),
+    [settings, setSource, setSectors, resetSectors, classify],
+  )
+
+  return <MappingContext.Provider value={value}>{children}</MappingContext.Provider>
+}

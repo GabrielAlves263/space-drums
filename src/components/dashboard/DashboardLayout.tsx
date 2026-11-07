@@ -7,6 +7,7 @@ import { DrumKitView } from './DrumKitView'
 import { ConnectPanel } from '@/components/connect/ConnectPanel'
 import { SamplePanel } from '@/components/sample/SamplePanel'
 import { MetronomePanel } from '@/components/metronome/MetronomePanel'
+import { MappingPanel } from '@/components/mapping/MappingPanel'
 import { useSerial } from '@/hardware/useSerial'
 import { tuningFromSlider } from '@/hardware/tuning'
 import { useSampleSettings } from '@/settings/useSampleSettings'
@@ -135,6 +136,7 @@ export function DashboardLayout() {
           {panel === 'connect' && <ConnectPanel />}
           {panel === 'sample' && <SamplePanel piece={piece} />}
           {panel === 'metronome' && <MetronomePanel />}
+          {panel === 'mapping' && <MappingPanel piece={piece} />}
         </aside>
       </main>
     </div>
