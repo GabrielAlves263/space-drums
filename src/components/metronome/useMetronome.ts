@@ -1,39 +1,70 @@
 import { useEffect, useRef, useState } from 'react'
+import { useAudio } from '@/audio/useAudio'
 
+const LOOKAHEAD_S = 0.12
+const TICK_MS = 25
+
+/**
+ * Metrônomo com agendamento por look-ahead: o setInterval só empurra o
+ * calendário; cada clique é agendado no currentTime do AudioContext, então
+ * o tempo não depende da pontualidade do timer da janela.
+ */
 export function useMetronome() {
-  const [bpm, setBpm] = useState(232)
+  const { engine } = useAudio()
+  const [bpm, setBpm] = useState(90)
   const [playing, setPlaying] = useState(false)
-  const [beat, setBeat] = useState(0)
-  const timer = useRef<number | null>(null)
+  const [beat, setBeat] = useState(-1)
+  const beatTimers = useRef(new Set<number>())
 
   useEffect(() => {
     if (!playing) return
-    const interval = 60000 / Math.max(30, bpm)
-    timer.current = window.setInterval(() => {
-      setBeat((b) => (b + 1) % 4)
-      // beep mock via WebAudio
-      try {
-        const Ctx = window.AudioContext
-        if (Ctx) {
-          const ctx = new Ctx()
-          const o = ctx.createOscillator()
-          const g = ctx.createGain()
-          o.connect(g)
-          g.connect(ctx.destination)
-          o.frequency.value = beat === 0 ? 880 : 440
-          o.start()
-          g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08)
-          o.stop(ctx.currentTime + 0.09)
-          window.setTimeout(() => ctx.close(), 150)
-        }
-      } catch {
-        /* audio indisponível no mock */
+
+    let cancelled = false
+    let timer: number | null = null
+    let nextTime = 0
+    let nextBeat = 0
+    const timers = beatTimers.current
+
+    const schedule = () => {
+      const context = engine.context
+      if (!context) return
+
+      const secondsPerBeat = 60 / Math.max(30, bpm)
+
+      while (nextTime < context.currentTime + LOOKAHEAD_S) {
+        const index = nextBeat % 4
+        engine.playClick(nextTime, index === 0)
+
+        const delay = Math.max(0, (nextTime - context.currentTime) * 1000)
+        const id = window.setTimeout(() => {
+          timers.delete(id)
+          if (!cancelled) setBeat(index)
+        }, delay)
+        timers.add(id)
+
+        nextTime += secondsPerBeat
+        nextBeat += 1
       }
-    }, interval)
-    return () => {
-      if (timer.current) window.clearInterval(timer.current)
     }
-  }, [playing, bpm, beat])
+
+    void engine.unlock().then(() => {
+      if (cancelled) return
+      const context = engine.context
+      if (!context) return
+
+      nextTime = context.currentTime + 0.08
+      nextBeat = 0
+      schedule()
+      timer = window.setInterval(schedule, TICK_MS)
+    })
+
+    return () => {
+      cancelled = true
+      if (timer !== null) window.clearInterval(timer)
+      for (const id of timers) window.clearTimeout(id)
+      timers.clear()
+    }
+  }, [playing, bpm, engine])
 
   return { bpm, setBpm, playing, setPlaying, beat }
 }
