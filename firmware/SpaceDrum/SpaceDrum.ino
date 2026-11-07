@@ -28,6 +28,30 @@ const uint32_t MIN_HIT_INTERVAL_US = MIN_HIT_INTERVAL_MS * 1000UL;
 const uint32_t HIT_WINDOW_US = 120000UL;      // janela de busca do pico
 const uint32_t REARM_STABLE_US = 20000UL;     // 20 ms abaixo do release para rearmar
 
+// ---------------------------------------------------------------------------
+// Orientação (yaw/pitch) — modo A temporário, até a câmera entrar
+// ---------------------------------------------------------------------------
+
+// Eixo físico ao longo da baqueta, usado só para o pitch:
+// -1 desliga o pitch, 0 = X, 1 = Y, 2 = Z (eixos do MPU-6500).
+#define STICK_AXIS 0
+
+// Inverta se a placa for montada "ao contrário": o yaw deve crescer para a
+// direita do baterista quando ele gira a baqueta em torno do eixo vertical.
+#define YAW_SIGN 1.0f
+
+// Movimento tolerado durante o CAL. O critério é a *estabilidade* do sinal,
+// não o valor absoluto: o giroscópio pode ter um bias grande (é justamente o
+// que o CAL mede), então comparar a leitura crua com zero abortaria o CAL de
+// qualquer sensor com offset. Usamos desvio-padrão e deslocamento entre as
+// metades da janela.
+const float CAL_MAX_GYRO_STD_DPS = 0.8f;
+const float CAL_MAX_HALF_SHIFT_DPS = 1.0f;
+const float CAL_MAX_ACC_STD_G = 0.03f;
+const float CAL_MAX_ACC_DEV_G = 0.10f;
+
+const float ORI_RAD_TO_DEG = 57.2957795f;
+
 uint32_t hits = 0;
 uint32_t i2cErrors = 0;
 uint32_t serialDrops = 0;
@@ -139,13 +163,15 @@ struct Hit
 {
     uint32_t t_us; // instante interpolado do cruzamento do limiar
     float peakG;   // pico de |a_linear| na janela
+    float yaw;     // orientação no cruzamento do limiar (graus)
+    float pitch;   // inclinação no cruzamento (graus, relativa ao CAL)
     uint8_t vel;   // 0..127
 };
 
 class HitDetector
 {
 public:
-    bool update(const ImuSample &s, Hit &out)
+    bool update(const ImuSample &s, float yaw, float pitch, Hit &out)
     {
         const float dt = PERIOD_US * 1e-6f;
 
@@ -198,6 +224,10 @@ public:
                 const float f = (rise > 1e-4f) ? (mag - thr_) / rise : 1.0f;
                 tCross_ = s.t_us - (uint32_t)(f * PERIOD_US);
                 peak_ = mag;
+                // Guarda a orientação no instante do impacto: no fim da janela
+                // a baqueta já girou e o yaw teria mudado.
+                crossYaw_ = yaw;
+                crossPitch_ = pitch;
                 state_ = ARMED;
             }
             break;
@@ -214,6 +244,8 @@ public:
             {
                 out.t_us = tCross_;
                 out.peakG = peak_;
+                out.yaw = crossYaw_;
+                out.pitch = crossPitch_;
                 out.vel = velocity(peak_);
                 // Refratário medido do INÍCIO do golpe, não do fim da janela:
                 // assim 45 ms significa 45 ms entre ataques, não entre caudas.
@@ -272,7 +304,22 @@ public:
         tCross_ = 0;
         blockUntil_ = 0;
         quietSince_ = 0;
+        crossYaw_ = 0.0f;
+        crossPitch_ = 0.0f;
     }
+
+    // Gravidade estimada (EMA), usada pelo integrador de yaw para saber qual é
+    // o eixo vertical do mundo.
+    void gravity(float &x, float &y, float &z) const
+    {
+        x = gx_;
+        y = gy_;
+        z = gz_;
+    }
+
+    // Durante um golpe o acelerômetro satura; o bias não deve ser atualizado
+    // nem o yaw congelado com base nesse intervalo.
+    bool isArmed() const { return state_ == ARMED; }
 
 private:
     static const uint8_t IDLE = 0;
@@ -299,6 +346,7 @@ private:
     uint8_t state_ = IDLE;
     float gx_ = 0.0f, gy_ = 0.0f, gz_ = 0.0f;
     float prevMag_ = 0.0f, peak_ = 0.0f;
+    float crossYaw_ = 0.0f, crossPitch_ = 0.0f;
     uint32_t tCross_ = 0, blockUntil_ = 0, quietSince_ = 0;
 
     float thr_ = HIT_THRESHOLD;
@@ -309,6 +357,182 @@ private:
 };
 
 HitDetector detector;
+
+// ---------------------------------------------------------------------------
+// Estimador de orientação (modo A)
+// ---------------------------------------------------------------------------
+
+float yawDeg = 0.0f;           // relativo ao último CAL
+float pitchDeg = 0.0f;         // relativo ao último CAL
+float pitchOffsetDeg = 0.0f;   // pitch absoluto no instante do CAL
+float gyroBiasX = 0.0f, gyroBiasY = 0.0f, gyroBiasZ = 0.0f;
+uint32_t lastOrientationUs = 0;
+bool orientationPrimed = false;
+
+// Zero-rate: com a baqueta parada, o yaw fica congelado e o bias é reajustado
+// lentamente para compensar temperatura. A histerese evita alternar com ruído.
+const float STILL_ENTER_DPS = 3.0f;
+const float STILL_EXIT_DPS = 5.0f;
+const uint32_t STILL_CONFIRM_US = 250000UL;
+const float STILL_BIAS_TAU_S = 2.0f;
+
+bool yawStill = false;
+uint32_t yawStillSinceUs = 0;
+
+static float normalizeAngle(float deg)
+{
+    while (deg >= 180.0f)
+    {
+        deg -= 360.0f;
+    }
+    while (deg < -180.0f)
+    {
+        deg += 360.0f;
+    }
+    return deg;
+}
+
+// Eixo físico da baqueta em coordenadas do corpo. STICK_AXIS=-1 desliga o
+// pitch, mas o yaw ainda precisa de um eixo; nesse caso usa X.
+static void stickAxis(float &ex, float &ey, float &ez)
+{
+#if STICK_AXIS == 1
+    ex = 0.0f;
+    ey = 1.0f;
+    ez = 0.0f;
+#elif STICK_AXIS == 2
+    ex = 0.0f;
+    ey = 0.0f;
+    ez = 1.0f;
+#else
+    ex = 1.0f;
+    ey = 0.0f;
+    ez = 0.0f;
+#endif
+}
+
+// Inclinação do eixo da baqueta em relação ao plano horizontal. É um ângulo
+// absoluto (a gravidade é a referência); o CAL guarda o offset para o host
+// receber um pitch relativo, coerente com o yaw zerado.
+static float rawPitchDeg(float ax, float ay, float az)
+{
+#if STICK_AXIS < 0
+    (void)ax;
+    (void)ay;
+    (void)az;
+    return 0.0f;
+#elif STICK_AXIS == 0
+    const float along = ax;
+    const float offA = ay;
+    const float offB = az;
+#elif STICK_AXIS == 1
+    const float along = ay;
+    const float offA = ax;
+    const float offB = az;
+#else
+    const float along = az;
+    const float offA = ax;
+    const float offB = ay;
+#endif
+
+    return atan2f(along, sqrtf(offA * offA + offB * offB)) * ORI_RAD_TO_DEG;
+}
+
+// Taxa de azimute da baqueta. Não é simplesmente a componente do giroscópio
+// na vertical: com a baqueta inclinada, girar o punho em torno dela (roll)
+// geraria yaw falso. A projeção correta é
+//   ψ̇ = [ĝ·ω - (e·ĝ)(e·ω)] / (1 - (e·ĝ)²)
+// onde e é o eixo da baqueta e ĝ é o vetor "para cima" medido pelo acelerômetro.
+static void updateOrientation(const ImuSample &s)
+{
+    float gx, gy, gz;
+    detector.gravity(gx, gy, gz);
+
+    const float gnorm = sqrtf(gx * gx + gy * gy + gz * gz);
+    if (gnorm < 0.1f)
+    {
+        return;
+    }
+
+    const float ux = gx / gnorm;
+    const float uy = gy / gnorm;
+    const float uz = gz / gnorm;
+
+    const float dt = orientationPrimed
+                         ? constrain((s.t_us - lastOrientationUs) * 1e-6f, 0.0f, 0.02f)
+                         : (PERIOD_US * 1e-6f);
+    orientationPrimed = true;
+    lastOrientationUs = s.t_us;
+
+    float wx = s.gx - gyroBiasX;
+    float wy = s.gy - gyroBiasY;
+    float wz = s.gz - gyroBiasZ;
+    const float rateMag = sqrtf(wx * wx + wy * wy + wz * wz);
+
+    float ex, ey, ez;
+    stickAxis(ex, ey, ez);
+    const float axisDotUp = ex * ux + ey * uy + ez * uz;
+    const float h2 = 1.0f - axisDotUp * axisDotUp;
+
+    // Parado = giroscópio corrigido pequeno e gravidade próxima de 1 g.
+    // Não usa o estado do detector durante o golpe: o acelerômetro satura.
+    const float accNorm = sqrtf(s.ax * s.ax + s.ay * s.ay + s.az * s.az);
+    const bool accelQuiet = fabsf(accNorm - 1.0f) < 0.08f;
+
+    if (!detector.isArmed() && accelQuiet && rateMag < STILL_ENTER_DPS)
+    {
+        if (yawStillSinceUs == 0)
+        {
+            yawStillSinceUs = s.t_us;
+        }
+        else if ((uint32_t)(s.t_us - yawStillSinceUs) >= STILL_CONFIRM_US)
+        {
+            yawStill = true;
+        }
+    }
+    else
+    {
+        yawStillSinceUs = 0;
+        if (rateMag > STILL_EXIT_DPS)
+        {
+            yawStill = false;
+        }
+    }
+
+    if (yawStill)
+    {
+        // Congela o yaw. O bias só é absorvido quando a baqueta está
+        // realmente parada; na faixa de histerese (movimento lento) ele fica
+        // intocado para não confundir movimento real com offset.
+        if (rateMag < STILL_ENTER_DPS)
+        {
+            const float alpha = constrain(dt / STILL_BIAS_TAU_S, 0.0f, 1.0f);
+            gyroBiasX += alpha * (s.gx - gyroBiasX);
+            gyroBiasY += alpha * (s.gy - gyroBiasY);
+            gyroBiasZ += alpha * (s.gz - gyroBiasZ);
+        }
+    }
+    else if (h2 > 0.04f)
+    {
+        const float axisRate = ex * wx + ey * wy + ez * wz;
+        const float upRate = ux * wx + uy * wy + uz * wz;
+        const float yawRate = ((upRate - axisDotUp * axisRate) / h2) * YAW_SIGN;
+        yawDeg = normalizeAngle(yawDeg + yawRate * dt);
+    }
+
+    pitchDeg = rawPitchDeg(gx, gy, gz) - pitchOffsetDeg;
+}
+
+static void resetOrientationReference(float ax, float ay, float az)
+{
+    yawDeg = 0.0f;
+    pitchOffsetDeg = rawPitchDeg(ax, ay, az);
+    pitchDeg = 0.0f;
+    orientationPrimed = false;
+    lastOrientationUs = 0;
+    yawStill = false;
+    yawStillSinceUs = 0;
+}
 
 // ---------------------------------------------------------------------------
 // Saída serial
@@ -358,12 +582,32 @@ static void sendReady()
 // Protocolo (host -> device)
 // ---------------------------------------------------------------------------
 
-const uint32_t CAL_SAMPLES = 400; // 1 s a 400 Hz
+const uint32_t CAL_SAMPLES = 400;   // 1 s a 400 Hz
+const uint32_t CAL_EVAL_SAMPLES = 120; // 300 ms para confirmar imobilidade
+const float CAL_STILL_STD_DPS = 0.6f;
+// Espera + amostragem precisa caber no watchdog do host (6 s).
+const uint32_t CAL_TIMEOUT_MS = 4500;
 
 bool calActive = false;
+// Duas fases: confirmar imobilidade (bloco de 300 ms) e coletar o bias de
+// fato. O gesto natural é apontar para a caixa e só então clicar.
+bool calSampling = false;
+bool calGotSample = false;
 uint32_t calCount = 0;
+uint32_t calEvalCount = 0;
 uint32_t calStartMs = 0;
+
+// Bloco de avaliação de imobilidade (média e variância por eixo).
+double calEvalSumGx = 0.0, calEvalSumGy = 0.0, calEvalSumGz = 0.0;
+double calEvalSumSqGx = 0.0, calEvalSumSqGy = 0.0, calEvalSumSqGz = 0.0;
+
+// Amostragem do bias: médias, variâncias e metades para detectar movimento.
 double calSumX = 0.0, calSumY = 0.0, calSumZ = 0.0;
+double calSumSqX = 0.0, calSumSqY = 0.0, calSumSqZ = 0.0;
+double calSumGx = 0.0, calSumGy = 0.0, calSumGz = 0.0;
+double calSumSqGx = 0.0, calSumSqGy = 0.0, calSumSqGz = 0.0;
+double calSumGx1 = 0.0, calSumGy1 = 0.0, calSumGz1 = 0.0;
+double calSumGx2 = 0.0, calSumGy2 = 0.0, calSumGz2 = 0.0;
 
 char cmdBuf[64];
 uint8_t cmdLen = 0;
@@ -397,7 +641,7 @@ static void sendHello()
 {
     char b[112];
 
-    int len = snprintf(b, sizeof b, "HELLO id=%s fw=0.1.0\r\n", DEVICE_ID);
+    int len = snprintf(b, sizeof b, "HELLO id=%s fw=0.2.0\r\n", DEVICE_ID);
     sendLine(b, len);
 
     len = snprintf(b, sizeof b, "IMU who=0x%02X addr=0x%02X accel=8g gyro=250dps fs=%lu\r\n",
@@ -428,12 +672,56 @@ static void sendStat()
     sendLine(b, len);
 }
 
+// ORI? -> leitura de orientação para o painel de mapeamento.
+static void sendOrientation()
+{
+    float gx, gy, gz;
+    detector.gravity(gx, gy, gz);
+    const float gnorm = sqrtf(gx * gx + gy * gy + gz * gz);
+
+    char b[96];
+    int len = snprintf(b, sizeof b, "ORI yaw=%.1f pitch=%.1f |g|=%.3f still=%u\r\n",
+                       yawDeg, pitchDeg, gnorm, yawStill ? 1U : 0U);
+    sendLine(b, len);
+}
+
+static float calStd(double sum, double sumSq, uint32_t n)
+{
+    if (n == 0)
+    {
+        return 0.0f;
+    }
+    const double mean = sum / n;
+    const double var = sumSq / n - mean * mean;
+    return var > 0.0 ? sqrtf((float)var) : 0.0f;
+}
+
+static void resetCalEval()
+{
+    calEvalCount = 0;
+    calEvalSumGx = calEvalSumGy = calEvalSumGz = 0.0;
+    calEvalSumSqGx = calEvalSumSqGy = calEvalSumSqGz = 0.0;
+}
+
+static void resetCalSums()
+{
+    calCount = 0;
+    calSumX = calSumY = calSumZ = 0.0;
+    calSumSqX = calSumSqY = calSumSqZ = 0.0;
+    calSumGx = calSumGy = calSumGz = 0.0;
+    calSumSqGx = calSumSqGy = calSumSqGz = 0.0;
+    calSumGx1 = calSumGy1 = calSumGz1 = 0.0;
+    calSumGx2 = calSumGy2 = calSumGz2 = 0.0;
+}
+
 static void startCal()
 {
     calActive = true;
-    calCount = 0;
+    calSampling = false;
+    calGotSample = false;
     calStartMs = millis();
-    calSumX = calSumY = calSumZ = 0.0;
+    resetCalEval();
+    resetCalSums();
 
     char b[40];
     int len = snprintf(b, sizeof b, "CAL start n=%lu\r\n", (unsigned long)CAL_SAMPLES);
@@ -447,25 +735,69 @@ static void finishCal()
         static const char msg[] = "ERR cal few samples\r\n";
         sendLine(msg, sizeof(msg) - 1);
         calActive = false;
+        calSampling = false;
+        orientationPrimed = false;
         return;
     }
 
-    const float gx = (float)(calSumX / calCount);
-    const float gy = (float)(calSumY / calCount);
-    const float gz = (float)(calSumZ / calCount);
+    const uint32_t n = calCount;
+    const float gx = (float)(calSumX / n);
+    const float gy = (float)(calSumY / n);
+    const float gz = (float)(calSumZ / n);
+
+    // Movimento contamina o bias. Como o bias pode ser grande, o critério é a
+    // estabilidade: desvio-padrão baixo, sem salto entre as metades da janela
+    // e acelerômetro com direção/módulo firmes.
+    const float stdGx = calStd(calSumGx, calSumSqGx, n);
+    const float stdGy = calStd(calSumGy, calSumSqGy, n);
+    const float stdGz = calStd(calSumGz, calSumSqGz, n);
+    const float stdG = sqrtf(stdGx * stdGx + stdGy * stdGy + stdGz * stdGz);
+
+    const float stdAx = calStd(calSumX, calSumSqX, n);
+    const float stdAy = calStd(calSumY, calSumSqY, n);
+    const float stdAz = calStd(calSumZ, calSumSqZ, n);
+    const float stdA = sqrtf(stdAx * stdAx + stdAy * stdAy + stdAz * stdAz);
+
+    const uint32_t half = CAL_SAMPLES / 2;
+    const uint32_t half2 = CAL_SAMPLES - half;
+    const float shiftX = (float)(calSumGx1 / half - calSumGx2 / half2);
+    const float shiftY = (float)(calSumGy1 / half - calSumGy2 / half2);
+    const float shiftZ = (float)(calSumGz1 / half - calSumGz2 / half2);
+    const float halfShift = sqrtf(shiftX * shiftX + shiftY * shiftY + shiftZ * shiftZ);
+
+    const float accNorm = sqrtf(gx * gx + gy * gy + gz * gz);
+    if (stdG > CAL_MAX_GYRO_STD_DPS ||
+        halfShift > CAL_MAX_HALF_SHIFT_DPS ||
+        stdA > CAL_MAX_ACC_STD_G ||
+        fabsf(accNorm - 1.0f) > CAL_MAX_ACC_DEV_G)
+    {
+        static const char msg[] = "ERR cal moving\r\n";
+        sendLine(msg, sizeof(msg) - 1);
+        calActive = false;
+        calSampling = false;
+        orientationPrimed = false;
+        return;
+    }
+
+    gyroBiasX = (float)(calSumGx / n);
+    gyroBiasY = (float)(calSumGy / n);
+    gyroBiasZ = (float)(calSumGz / n);
 
     detector.prime(gx, gy, gz);
+    resetOrientationReference(gx, gy, gz);
 
     // |g| deveria ser ~1.000. Longe disso revela erro de escala ou de offset
-    // do módulo — útil para saber se o clone está mentindo.
-    const float gnorm = sqrtf(gx * gx + gy * gy + gz * gz);
-
-    char b[80];
-    int len = snprintf(b, sizeof b, "CAL ok g=%.3f,%.3f,%.3f |g|=%.3f\r\n",
-                       gx, gy, gz, gnorm);
+    // do módulo — útil para saber se o clone está mentindo. O bias vai junto
+    // porque é o principal suspeito quando o yaw anda sozinho.
+    char b[160];
+    int len = snprintf(b, sizeof b,
+                       "CAL ok g=%.3f,%.3f,%.3f |g|=%.3f yaw=0.0 pitch=0.0 "
+                       "bias=%.3f,%.3f,%.3f\r\n",
+                       gx, gy, gz, accNorm, gyroBiasX, gyroBiasY, gyroBiasZ);
     sendLine(b, len);
 
     calActive = false;
+    calSampling = false;
 }
 
 // CFG thr=1.125 refr=45 win=120 jerk=0.060
@@ -547,6 +879,11 @@ static void handleCommand(char *line)
         sendStat();
         return;
     }
+    if (!strcmp(line, "ORI?"))
+    {
+        sendOrientation();
+        return;
+    }
 
     char b[64];
     int len = snprintf(b, sizeof b, "ERR cmd %s\r\n", line);
@@ -599,7 +936,7 @@ void setup()
     const bool imuOk = imuInit();
 
     char b[112];
-    int n = snprintf(b, sizeof b, "BOOT SPACEDRUM fw=0.1.0 id=%s\r\n", DEVICE_ID);
+    int n = snprintf(b, sizeof b, "BOOT SPACEDRUM fw=0.2.0 id=%s\r\n", DEVICE_ID);
     sendLineBoot(b, n);
 
     if (!imuOk)
@@ -646,25 +983,91 @@ void loop()
             if (calActive)
             {
                 // Calibração não bloqueia: usa as amostras que já estão sendo lidas.
-                calSumX += sample.ax;
-                calSumY += sample.ay;
-                calSumZ += sample.az;
-                calCount++;
+                calGotSample = true;
 
-                if (calCount >= CAL_SAMPLES)
+                if (!calSampling)
                 {
-                    finishCal();
+                    // Fase 1: bloco de 300 ms para confirmar que o sinal está
+                    // estável. Não compara com zero: o bias pode ser grande
+                    // (é justamente o que o CAL mede).
+                    calEvalSumGx += sample.gx;
+                    calEvalSumGy += sample.gy;
+                    calEvalSumGz += sample.gz;
+                    calEvalSumSqGx += sample.gx * sample.gx;
+                    calEvalSumSqGy += sample.gy * sample.gy;
+                    calEvalSumSqGz += sample.gz * sample.gz;
+                    calEvalCount++;
+
+                    if (calEvalCount >= CAL_EVAL_SAMPLES)
+                    {
+                        const float sx = calStd(calEvalSumGx, calEvalSumSqGx, calEvalCount);
+                        const float sy = calStd(calEvalSumGy, calEvalSumSqGy, calEvalCount);
+                        const float sz = calStd(calEvalSumGz, calEvalSumSqGz, calEvalCount);
+                        const float stdTotal = sqrtf(sx * sx + sy * sy + sz * sz);
+
+                        if (stdTotal <= CAL_STILL_STD_DPS)
+                        {
+                            calSampling = true;
+                            resetCalSums();
+                        }
+                        else
+                        {
+                            // Ainda se mexendo: recomeça o bloco.
+                            resetCalEval();
+                        }
+                    }
+                }
+                else
+                {
+                    // Fase 2: coleta o bias de verdade.
+                    calSumX += sample.ax;
+                    calSumY += sample.ay;
+                    calSumZ += sample.az;
+                    calSumSqX += sample.ax * sample.ax;
+                    calSumSqY += sample.ay * sample.ay;
+                    calSumSqZ += sample.az * sample.az;
+
+                    calSumGx += sample.gx;
+                    calSumGy += sample.gy;
+                    calSumGz += sample.gz;
+                    calSumSqGx += sample.gx * sample.gx;
+                    calSumSqGy += sample.gy * sample.gy;
+                    calSumSqGz += sample.gz * sample.gz;
+
+                    if (calCount < CAL_SAMPLES / 2)
+                    {
+                        calSumGx1 += sample.gx;
+                        calSumGy1 += sample.gy;
+                        calSumGz1 += sample.gz;
+                    }
+                    else
+                    {
+                        calSumGx2 += sample.gx;
+                        calSumGy2 += sample.gy;
+                        calSumGz2 += sample.gz;
+                    }
+
+                    calCount++;
+
+                    if (calCount >= CAL_SAMPLES)
+                    {
+                        finishCal();
+                    }
                 }
             }
             else
             {
+                updateOrientation(sample);
+
                 Hit hit;
-                if (detector.update(sample, hit))
+                if (detector.update(sample, yawDeg, pitchDeg, hit))
                 {
-                    char b[80];
-                    int n = snprintf(b, sizeof b, "HIT d=%s v=%u t=%lu peak=%.2f\r\n",
+                    char b[96];
+                    int n = snprintf(b, sizeof b,
+                                     "HIT d=%s v=%u t=%lu peak=%.2f yaw=%.1f pitch=%.1f\r\n",
                                      DEVICE_ID, (unsigned)hit.vel,
-                                     (unsigned long)hit.t_us, hit.peakG);
+                                     (unsigned long)hit.t_us, hit.peakG,
+                                     hit.yaw, hit.pitch);
                     sendLine(b, n);
                     hits++;
                 }
@@ -683,12 +1086,19 @@ void loop()
 
     pollSerial();
 
-    // Calibração sem I2C suficiente nunca completaria: aborta.
-    if (calActive && (millis() - calStartMs) > 3000UL)
+    // Espera por imobilidade + amostragem precisam terminar dentro do timeout.
+    // Se nunca veio amostra, o IMU não respondeu; se veio mas o sinal nunca
+    // estabilizou, o problema foi movimento.
+    if (calActive && (millis() - calStartMs) > CAL_TIMEOUT_MS)
     {
-        static const char msg[] = "ERR cal timeout\r\n";
-        sendLine(msg, sizeof(msg) - 1);
+        static const char moving[] = "ERR cal moving\r\n";
+        static const char timeout[] = "ERR cal timeout\r\n";
+        const bool neverStill = calGotSample && !calSampling;
+        const char *msg = neverStill ? moving : timeout;
+        sendLine(msg, (int)strlen(msg));
         calActive = false;
+        calSampling = false;
+        orientationPrimed = false;
     }
 
     // Dorme o resto do período em vez de girar em loop: o agendamento é
