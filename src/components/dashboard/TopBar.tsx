@@ -1,13 +1,14 @@
-import { AudioLines, Bluetooth, Settings, SlidersHorizontal } from 'lucide-react'
+import { AudioLines, Bluetooth, Camera, Settings, SlidersHorizontal } from 'lucide-react'
 import { cn } from '@/shared/lib'
 
-export type PanelId = 'connect' | 'sample' | 'metronome' | 'mapping'
+export type PanelId = 'connect' | 'sample' | 'metronome' | 'mapping' | 'camera'
 
 const items: { id: PanelId; icon: typeof Bluetooth; label: string }[] = [
   { id: 'connect', icon: Bluetooth, label: 'Conectar' },
   { id: 'sample', icon: SlidersHorizontal, label: 'Sample' },
   { id: 'metronome', icon: AudioLines, label: 'Metrônomo' },
   { id: 'mapping', icon: Settings, label: 'Mapeamento' },
+  { id: 'camera', icon: Camera, label: 'Câmera' },
 ]
 
 export function TopBar({

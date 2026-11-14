@@ -1,0 +1,9 @@
+{
+  "tasksVisionVersion": "0.10.35",
+  "wasm": { "from": "node_modules/@mediapipe/tasks-vision/wasm", "to": "public/wasm" },
+  "model": {
+    "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+    "to": "public/models/pose_landmarker_lite.task",
+    "sha256": null
+  }
+}

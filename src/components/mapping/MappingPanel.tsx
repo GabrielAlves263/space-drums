@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Crosshair, RotateCcw, Zap } from 'lucide-react'
+import { useCamera } from '@/camera/useCamera'
 import { useHitPulse, useSerial } from '@/hardware/useSerial'
 import { useMapping } from '@/mapping/useMapping'
 import {
   normalizeYaw,
   sectorCenter,
   sectorFor,
+  type MappingDecision,
   type MappingSource,
 } from '@/mapping/yawZones'
 import { pieceLabel, PIECES, type PieceId } from '@/settings/pieces'
@@ -26,8 +28,8 @@ const SOURCE_OPTIONS: { id: MappingSource; label: string; hint: string }[] = [
   },
   {
     id: 'camera',
-    label: 'Câmera (C) — em breve',
-    hint: 'Reservado para o módulo de câmera. Cai na peça selecionada.',
+    label: 'Câmera (C)',
+    hint: 'Usa a posição das baquetas vista pela webcam. Sem câmera ligada, toca a peça selecionada.',
   },
 ]
 
@@ -44,6 +46,37 @@ function formatAgo(ms: number): string {
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)
   return `${minutes} min ${seconds % 60}s`
+}
+
+const ZONE_TEXT: Record<string, string> = {
+  hihat: 'hi-hat',
+  snare: 'caixa',
+  tom: 'tom',
+  crash: 'crash (alto, esq.)',
+  ride: 'crash (alto, dir.)',
+}
+
+function reasonText(decision: MappingDecision): string {
+  switch (decision.reason) {
+    case 'source-selected':
+      return 'Fonte: peça selecionada'
+    case 'pedal':
+      return 'Pedal: sempre bumbo'
+    case 'no-yaw':
+      return 'Sem yaw no HIT: usando a peça selecionada'
+    case 'sector':
+      return 'Fonte: setor de yaw'
+    case 'camera-zone':
+      return decision.degraded
+        ? 'Fonte: câmera (qualidade degradada)'
+        : 'Fonte: zona da câmera'
+    case 'camera-unavailable':
+      return 'Câmera desligada ou parada: usando a peça selecionada'
+    case 'camera-no-hand':
+      return 'A câmera não viu esta mão: usando a peça selecionada'
+    case 'camera-no-body':
+      return 'A câmera não viu seus ombros: usando a peça selecionada'
+  }
 }
 
 function yawToPercent(yaw: number): number {
@@ -78,6 +111,8 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
     resetSectors,
     classify,
   } = useMapping()
+
+  const { status: cameraStatus, error: cameraError, start: startCamera } = useCamera()
 
   const [notice, setNotice] = useState<string | null>(null)
   const [calibrationNotice, setCalibrationNotice] = useState<string | null>(null)
@@ -200,18 +235,13 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
         <div className="mt-2 space-y-1.5">
           {SOURCE_OPTIONS.map((option) => {
             const active = option.id === source
-            const disabled = option.id === 'camera'
             return (
               <button
                 key={option.id}
                 type="button"
-                disabled={disabled}
                 onClick={() => setSource(option.id)}
                 className={cn(
-                  'w-full rounded-xl border px-3 py-2 text-left transition-colors',
-                  disabled
-                    ? 'cursor-not-allowed border-card-border/50 bg-black/10 opacity-50'
-                    : 'cursor-pointer',
+                  'w-full cursor-pointer rounded-xl border px-3 py-2 text-left transition-colors',
                   active
                     ? 'border-accent/60 bg-accent/[0.08]'
                     : 'border-card-border bg-black/20 hover:bg-white/[0.03]',
@@ -241,6 +271,43 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
         </div>
       </section>
 
+      {source === 'camera' ? (
+        <section className="mt-5">
+          <h3 className="text-[11px] font-bold tracking-widest text-neutral-400">CÂMERA</h3>
+          <div className="mt-2 rounded-xl border border-card-border bg-black/20 px-3 py-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] text-neutral-300">
+                {cameraStatus === 'running'
+                  ? 'Câmera ativa'
+                  : cameraStatus === 'starting'
+                    ? 'Iniciando…'
+                    : cameraStatus === 'error'
+                      ? 'Erro na câmera'
+                      : 'Câmera desligada'}
+              </span>
+              {cameraStatus !== 'running' && cameraStatus !== 'starting' && (
+                <button
+                  type="button"
+                  onClick={() => void startCamera()}
+                  className="cursor-pointer rounded-md border border-card-border px-2 py-1 text-[10px] font-bold text-neutral-200 hover:bg-white/5"
+                >
+                  Ligar
+                </button>
+              )}
+            </div>
+            {cameraStatus === 'error' && cameraError && (
+              <p className="mt-1 text-[10px] leading-relaxed text-red-400">{cameraError}</p>
+            )}
+          </div>
+          <p className="mt-2 rounded-lg border border-card-border bg-black/20 px-3 py-2 text-[10px] leading-relaxed text-neutral-500">
+            A peça vem da posição da ponta da baqueta em relação ao seu peito: hi-hat à esquerda,
+            caixa no centro, tom à direita e crash com a mão bem acima da cabeça. A câmera chega
+            50–150 ms atrasada; o app compensa pela velocidade da mão. Sem recalibração: o corpo
+            é a referência. Detalhes no painel Câmera.
+          </p>
+        </section>
+      ) : (
+        <>
       <section className="mt-5">
         <div className="flex items-center justify-between">
           <h3 className="text-[11px] font-bold tracking-widest text-neutral-400">
@@ -408,6 +475,9 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
         </div>
       </section>
 
+        </>
+      )}
+
       <section className="mt-5">
         <div className="flex items-center justify-between">
           <h3 className="text-[11px] font-bold tracking-widest text-neutral-400">
@@ -432,26 +502,27 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
               </span>
             </div>
             <div className="mt-1 font-mono text-[10px] text-neutral-500">
-              {pulse.hit.yaw !== undefined
-                ? `yaw ${pulse.hit.yaw.toFixed(1)}°`
-                : 'sem yaw'}
-              {pulse.hit.pitch !== undefined
-                ? ` · pitch ${pulse.hit.pitch.toFixed(1)}°`
-                : ''}
+              {decision.source === 'camera' ? (
+                <>
+                  {decision.zone ? `zona ${ZONE_TEXT[decision.zone] ?? decision.zone}` : 'sem zona'}
+                  {decision.cameraAgeMs !== undefined
+                    ? ` · mão de ${Math.round(decision.cameraAgeMs)} ms atrás`
+                    : ''}
+                </>
+              ) : (
+                <>
+                  {pulse.hit.yaw !== undefined
+                    ? `yaw ${pulse.hit.yaw.toFixed(1)}°`
+                    : 'sem yaw'}
+                  {pulse.hit.pitch !== undefined
+                    ? ` · pitch ${pulse.hit.pitch.toFixed(1)}°`
+                    : ''}
+                </>
+              )}
               {' · '}
               v{pulse.hit.velocity}
             </div>
-            <p className="mt-1 text-[10px] text-neutral-600">
-              {decision.reason === 'source-selected'
-                ? 'Fonte: peça selecionada'
-                : decision.reason === 'camera-pending'
-                  ? 'Câmera ainda não implementada'
-                  : decision.reason === 'pedal'
-                    ? 'Pedal: sempre bumbo'
-                    : decision.reason === 'no-yaw'
-                      ? 'Sem yaw no HIT: usando a peça selecionada'
-                      : 'Fonte: setor de yaw'}
-            </p>
+            <p className="mt-1 text-[10px] text-neutral-600">{reasonText(decision)}</p>
           </div>
         ) : (
           <p className="mt-2 text-[11px] text-neutral-500">
@@ -465,8 +536,10 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
           SIMULAR GOLPES
         </h3>
         <p className="mt-1 text-[10px] leading-relaxed text-neutral-500">
-          Envia um HIT no centro do setor de cada peça. Só funciona no modo Demo com
-          um dispositivo conectado.
+          {source === 'camera'
+            ? 'Envia um HIT (o yaw não é usado): a peça é decidida pela posição da sua baqueta na câmera. '
+            : 'Envia um HIT no centro do setor de cada peça. '}
+          Só funciona no modo Demo com um dispositivo conectado.
         </p>
         <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
           {PIECES.map((target) => (

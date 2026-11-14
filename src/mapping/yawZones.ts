@@ -1,12 +1,14 @@
 import type { HitEvent } from '@/hardware/types'
 import type { PieceId } from '@/settings/pieces'
+import type { CameraClassifier, CameraReason, CameraZoneId } from './cameraZones'
 
 /**
  * Fonte que decide qual peça toca.
  *
  * - `selected`: comportamento antigo, sempre a peça escolhida no seletor.
  * - `yaw`: modo temporário (A), usa o ângulo da baqueta enviado no HIT.
- * - `camera`: reservado para o módulo de câmera (C).
+ * - `camera`: posição dos punhos/baquetas pela câmera (C), via `cameraZones.ts`.
+ *   Sem câmera ativa, cai na peça selecionada.
  */
 export type MappingSource = 'selected' | 'yaw' | 'camera'
 
@@ -47,7 +49,11 @@ export interface MappingDecision {
   confidence: number
   yaw?: number
   pitch?: number
-  reason: 'source-selected' | 'camera-pending' | 'pedal' | 'sector' | 'no-yaw'
+  reason: 'source-selected' | 'pedal' | 'sector' | 'no-yaw' | CameraReason
+  /** Só no modo câmera: zona detectada, idade da amostra e qualidade. */
+  zone?: CameraZoneId
+  cameraAgeMs?: number
+  degraded?: boolean
 }
 
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value))
@@ -106,13 +112,15 @@ export function sectorFor(
 }
 
 /**
- * Decide a peça de um golpe. `fallbackPiece` é a peça do seletor e cobre os
- * modos ainda não implementados (câmera) e HITs de firmware antigo, sem yaw.
+ * Decide a peça de um golpe. `fallbackPiece` é a peça do seletor e cobre HITs
+ * de firmware antigo (sem yaw) e o modo câmera quando não há dado de câmera.
+ * `camera` é injetado pelo MappingProvider; sem ele o modo câmera usa o fallback.
  */
 export function classifyHit(
   hit: HitEvent,
   settings: Pick<MappingSettings, 'source' | 'sectors'>,
   fallbackPiece: PieceId,
+  camera?: CameraClassifier,
 ): MappingDecision {
   if (settings.source === 'selected') {
     return {
@@ -125,18 +133,7 @@ export function classifyHit(
     }
   }
 
-  if (settings.source === 'camera') {
-    return {
-      piece: fallbackPiece,
-      source: settings.source,
-      confidence: 0,
-      yaw: hit.yaw,
-      pitch: hit.pitch,
-      reason: 'camera-pending',
-    }
-  }
-
-  // O pedal é um acelerômetro no pé: o yaw da baqueta não vale para ele.
+  // O pedal é um acelerômetro no pé: nem o yaw nem a câmera valem para ele.
   if (hit.device === 'pedal') {
     return {
       piece: 'kick',
@@ -145,6 +142,21 @@ export function classifyHit(
       yaw: hit.yaw,
       pitch: hit.pitch,
       reason: 'pedal',
+    }
+  }
+
+  if (settings.source === 'camera') {
+    const result = camera?.(hit) ?? { reason: 'camera-unavailable' as const, confidence: 0 }
+    return {
+      piece: result.piece ?? fallbackPiece,
+      source: settings.source,
+      confidence: result.confidence,
+      yaw: hit.yaw,
+      pitch: hit.pitch,
+      reason: result.reason,
+      zone: result.zone,
+      cameraAgeMs: result.ageMs,
+      degraded: result.degraded,
     }
   }
 

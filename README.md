@@ -13,6 +13,7 @@ Não há backend: a autenticação é simulada e as preferências ficam no `loca
 - React Router DOM (rotas + guard fake via `localStorage`)
 - Web Serial API (Chrome/Edge no desktop) + transporte mock para desenvolvimento
 - Web Audio API (uma única `AudioContext`, agendamento por timestamp)
+- MediaPipe Pose Landmarker (`@mediapipe/tasks-vision`) rodando no navegador para a câmera
 - Lucide React (ícones)
 
 ## Como rodar
@@ -23,7 +24,11 @@ npm run dev      # http://localhost:5173
 npm run build    # valida tsc + gera dist/
 npm run preview  # serve o build
 npm run lint     # oxlint
+npm test         # vitest (mapeamento, zonas da câmera, módulo de câmera)
 ```
+
+Para usar a câmera, baixe uma vez o modelo e o WASM (veja [Câmera](#câmera-modo-c)):
+`npm run camera:assets:first-run`.
 
 Qualquer login/cadastro libera o acesso (mock: grava `sd-token` no `localStorage`).
 
@@ -63,12 +68,13 @@ Circuito, ligações e detalhes do protocolo: [HELP.md](HELP.md).
 | `/login`     | Entrar (apelido/email + senha)                  |
 | `/register`  | Crie sua conta (apelido + email + senha mín 8)  |
 | `/dashboard` | Shell + painel lateral trocável                 |
+| `/camera-demo` | Teste isolado da câmera (protegida)          |
 
 `/dashboard` é protegida por `RequireAuth` — sem token redireciona para `/login`.
 
 ## Dashboard
 
-Shell único (`DashboardLayout`) com 4 painéis no lado direito, trocados pelos ícones do topo:
+Shell único (`DashboardLayout`) com 5 painéis no lado direito, trocados pelos ícones do topo:
 
 - **Connect** (`components/connect`) — 3 slots (baqueta esquerda, direita e pedal), modo USB/Demo,
   status do handshake (firmware, IMU, escala, RTT, sincronismo de clock), calibração e log de
@@ -180,3 +186,19 @@ Para usar gravações reais, basta substituir os `.wav` e atualizar os rótulos 
 - [ ] Testes automatizados do protocolo, da sessão, do classificador e do firmware
 - [ ] Upload de `.wav` e presets por usuário
 - [ ] Auth real + backend
+
+## Câmera (modo C)
+
+A câmera descobre **onde estão suas mãos** para o app decidir **qual peça cada golpe toca**. O IMU
+continua sendo quem detecta o golpe e a força (rápido e preciso); a câmera só responde "onde?",
+sem o drift do yaw.
+
+1. `npm run camera:assets:first-run` (uma vez; baixa o modelo, copia o WASM, grava o checksum no lock).
+2. `npm run dev`, abra o painel **Câmera** (ícone de câmera) e clique em *Ligar câmera*.
+3. Em **Mapeamento**, escolha a fonte **Câmera (C)**.
+4. Fique de frente, tronco e braços enquadrados (1,5–2,5 m), câmera parada, luz na frente.
+
+Zonas (relativas ao peito, em larguras de ombro): hi-hat à esquerda, caixa no centro, tom à direita
+e crash com a mão bem acima da cabeça; o bumbo vem do pedal. Detalhes e decisões em
+[`src/camera/README.md`](src/camera/README.md) e [`docs/camera-integration.md`](docs/camera-integration.md).
+Nenhum frame é gravado ou enviado: o processamento é local.
