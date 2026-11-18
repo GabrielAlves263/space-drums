@@ -322,7 +322,9 @@ export class DeviceSession {
     }
 
     const hit: HitEvent = {
-      device: message.device || this.slot,
+      // O slot escolhido na interface manda: o id do firmware (`d=`) vem
+      // compilado e toda placa gravada com o padrão se anuncia como "left".
+      device: this.slot,
       velocity: message.velocity,
       time,
       peakG: message.peakG,
@@ -332,7 +334,6 @@ export class DeviceSession {
     }
 
     this.callbacks.onHit(hit)
-    if (this.status.device !== hit.device) this.patch({ device: hit.device })
   }
 
   // -------------------------------------------------------------------------
