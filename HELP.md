@@ -36,8 +36,9 @@ Não há conexão de áudio física entre o sensor e o computador: os sons são 
 2. O firmware acessa o sensor no endereço I²C `0x68`.
 3. O microcontrolador lê acelerômetro e giroscópio a 400 Hz por leitura em rajada (14 bytes).
 4. A gravidade é estimada como vetor (média exponencial, τ = 250 ms) e subtraída da leitura. Assim o detector mede aceleração linear de verdade, e não `|a| − 1 g`, que falha quando a baqueta gira.
-5. Um golpe é confirmado por amplitude **e** derivada (jerk gate), com pico medido numa janela de 120 ms. Movimentar a baqueta devagar não dispara.
-6. O instante do golpe é interpolado entre as duas amostras do cruzamento do limiar, e o firmware envia `HIT d=left v=112 t=503563 peak=4.98 yaw=-12.4 pitch=3.1`.
+5. **Detector padrão (giroscópio, golpe no ar):** o golpe é a ponta descendo rápido e freando de repente. O firmware calcula a taxa de inclinação da baqueta e arma quando ela desce mais rápido que `down` (150 °/s). Dispara quando a velocidade cai abaixo de `stop` × pico (30%), desde que a freada venha até `slow` (80 ms) depois do pico. Levantar a baqueta, o rebote e abaixar devagar não disparam. A velocity vem da velocidade máxima da descida (até `vmax`, 1200 °/s → v=127). Ajuste com `GYRO`.
+   **Detector alternativo (aceleração, `GYRO off`):** um golpe é confirmado por amplitude **e** derivada (jerk gate), com pico medido numa janela de 120 ms. Serve para impacto em superfície; no ar ele dispara com o movimento da baqueta e só envia o `HIT` no fim da janela.
+6. O instante do golpe é interpolado entre as duas amostras do cruzamento (da freada ou do limiar), e o firmware envia `HIT d=left v=112 t=503563 peak=4.98 yaw=-12.4 pitch=3.1`.
 7. O software no computador converte o timestamp do firmware para o relógio do host e agenda o som no `AudioContext`.
 8. Em paralelo, o firmware estima a orientação: o **yaw** integra a componente do giroscópio no eixo vertical (gravidade) e o **pitch** é a inclinação do eixo da baqueta. O `CAL` zera o yaw e grava o bias do giroscópio; `ORI?` devolve a leitura ao vivo.
 
@@ -63,11 +64,14 @@ Host → placa (linhas terminadas em `\n`):
 | Comando | Resposta | Função |
 |---|---|---|
 | `PING n=7` | `PONG n=7 t=503563` | handshake e sincronismo de clock |
-| `HELLO` | `HELLO id=left fw=0.2.0` + `IMU …` + `CFG ok …` + `SPACEDRUM_READY` | estado completo |
+| `HELLO` | `HELLO id=left fw=0.3.0` + `IMU …` + `CFG ok …` + `SPACEDRUM_READY` | estado completo |
 | `CFG thr=0.650 refr=45 win=120 jerk=0.060` | `CFG ok …` | ajuste em runtime |
 | `CAL` | `CAL start n=400` → `CAL ok g=… \|g\|=… yaw=0.0 pitch=0.0` | adota a pose atual, zera o yaw e grava o bias do giroscópio |
+| `GYRO on` / `GYRO off` / `GYRO down=150 stop=0.30 slow=80 vmax=1200` | `GYRO ok on=1 down=150 stop=0.30 slow=80 vmax=1200` | escolhe o detector (giroscópio, padrão, ou aceleração) e ajusta o detector por giroscópio em runtime; `GYRO` sem argumentos só mostra os valores. Volta ao padrão no reboot |
 | `ORI?` | `ORI yaw=-12.4 pitch=3.1 \|g\|=0.998 still=0` | leitura de orientação para o painel de mapeamento |
 | `STAT?` | `STAT up=… hits=… txdrop=… i2c=…` | diagnóstico |
+| `DIAG on` / `DIAG off` | `DIAG ok on` e, a cada movimento, `DIAG peak=… rise=… dur=… thr=ok\|no jerk=ok\|no hit=yes\|no` | mede o pico de cada episódio acima de 0,15 g e mostra qual critério (limiar ou jerk) barrou o golpe; desligado por padrão |
+| `PLOT on` / `PLOT <n>` / `PLOT off` | `PLOT ok decim=4` e depois `lin:…,thr:…,arm:…,hit:…,gyr:…,pr:…` | gráfico para o Serial Plotter da Arduino IDE: `lin` = \|a − gravidade\| (g), `thr` = limiar do detector ativo (em g no modo aceleração; `-down/100` no modo giroscópio, para comparar com `pr`), `arm` = 0,5 enquanto o detector ativo está armado (no giroscópio: durante a descida), `hit` = 7 no disparo, `gyr` = \|ω\|/100, `pr` = taxa de inclinação da baqueta /100, com sinal (negativa = descendo). Cada linha é o máximo de `n` amostras (padrão 4 → 100 linhas/s). Silencia `HIT`/`DIAG` em texto enquanto ligado |
 
 Placa → host: `HIT d=<device> v=<0..127> t=<µs desde o boot> peak=<g> yaw=<graus> pitch=<graus>`.
 `yaw`/`pitch` são opcionais no parser do host (firmware antigo continua funcionando). O timestamp
@@ -77,7 +81,7 @@ Placa → host: `HIT d=<device> v=<0..127> t=<µs desde o boot> peak=<g> yaw=<gr
 
 - `yaw` usa a taxa de azimute do eixo da baqueta: `ψ̇ = [ĝ·ω - (e·ĝ)(e·ω)] / (1 - (e·ĝ)²)`, onde `e` é o eixo da baqueta e `ĝ` é o vetor “para cima” medido. Assim, girar o punho em torno da própria baqueta (roll) não altera o yaw.
 - `pitch` é `atan2(eixo da baqueta, plano horizontal)`, relativo ao instante do `CAL`.
-- O eixo físico da baqueta é escolhido por `STICK_AXIS` no topo do sketch (`0` = X, `1` = Y, `2` = Z, `-1` desliga o pitch). Ajuste conforme a montagem no hardware.
+- O eixo físico da baqueta é escolhido por `STICK_AXIS` no topo do sketch (`0` = X, `1` = Y, `2` = Z, `-1` desliga o pitch). `STICK_DIR` (`1.0f` ou `-1.0f`) indica se esse eixo aponta para a ponta ou para o cabo. Na montagem atual o X do módulo fica na lateral da baqueta, e o +Y aponta para a mão, então o padrão é `STICK_AXIS 1` (Y) com `STICK_DIR -1.0f`. Ajuste conforme a montagem no hardware.
 - `YAW_SIGN` inverte o sentido do yaw se a placa estiver montada ao contrário.
 - O `CAL` confirma a imobilidade com um bloco de 300 ms e mede o bias pela média de 1 s. O critério é a estabilidade (desvio-padrão, salto entre metades e acelerômetro firme), não o valor absoluto — um bias grande do sensor não impede a calibração. Movimento aborta com `ERR cal moving` e mantém a referência anterior. Outros erros: `ERR cal few samples` e `ERR cal timeout`. O `CAL ok` inclui `bias=…` para diagnóstico.
 - Com a baqueta parada (giroscópio corrigido abaixo de 3 dps por 250 ms), o yaw é congelado e o bias é reajustado lentamente (τ ≈ 2 s). O `ORI` devolve `still=1` nesse estado; o painel mostra “parado”.

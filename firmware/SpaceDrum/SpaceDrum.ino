@@ -14,7 +14,10 @@ const uint32_t PERIOD_US = 2500;
 // Escala de ±8 g. Golpes de baqueta passam de 2 g com facilidade, e a ±2 g o
 // sensor satura: a velocity ficaria limitada a ~73 e o pico seria achatado.
 const float ACC_LSB_PER_G = 4096.0f; // ±8 g
-const float GYR_LSB_PER_DPS = 131.0f; // ±250 dps
+// ±2000 dps. Um golpe de baqueta passa fácil de 250 dps (o rebote já chega a
+// ~400 dps no pulso), e com o giroscópio saturado tanto o yaw quanto a taxa de
+// inclinação ficam errados justamente no golpe.
+const float GYR_LSB_PER_DPS = 16.4f; // ±2000 dps
 
 // Ajustes de detecção
 const float HIT_THRESHOLD = 0.65f;  // g — aplicado sobre |a - gravidade|
@@ -28,13 +31,31 @@ const uint32_t MIN_HIT_INTERVAL_US = MIN_HIT_INTERVAL_MS * 1000UL;
 const uint32_t HIT_WINDOW_US = 120000UL;      // janela de busca do pico
 const uint32_t REARM_STABLE_US = 20000UL;     // 20 ms abaixo do release para rearmar
 
+// Diagnóstico (comando DIAG): mede cada "episódio" de movimento acima do piso,
+// mesmo que não vire HIT, para ver qual critério (limiar ou jerk) barrou.
+const float DIAG_FLOOR_G = 0.15f;
+const uint32_t DIAG_QUIET_US = 30000UL;   // abaixo do piso por 30 ms fecha o episódio
+const uint32_t DIAG_MAX_US = 500000UL;    // episódio longo é fechado à força
+
+// Plot (comando PLOT): imprime o sinal no formato do Serial Plotter da Arduino
+// IDE. A cada PLOT_DEFAULT_DECIM amostras sai uma linha com o MÁXIMO do bloco,
+// para não perder picos curtos e caber na janela do plotter.
+const uint8_t PLOT_DEFAULT_DECIM = 4;     // 400 Hz / 4 = 100 linhas/s
+const uint8_t PLOT_MAX_DECIM = 20;
+
 // ---------------------------------------------------------------------------
 // Orientação (yaw/pitch) — modo A temporário, até a câmera entrar
 // ---------------------------------------------------------------------------
 
-// Eixo físico ao longo da baqueta, usado só para o pitch:
+// Eixo físico ao longo da baqueta, usado para pitch, taxa de inclinação e yaw:
 // -1 desliga o pitch, 0 = X, 1 = Y, 2 = Z (eixos do MPU-6500).
-#define STICK_AXIS 0
+// Na montagem atual o X do módulo aponta para a lateral da baqueta, então o
+// eixo ao longo dela é o Y.
+#define STICK_AXIS 1
+
+// Sentido do eixo acima: +1 se ele aponta para a PONTA da baqueta, -1 se
+// aponta para o cabo. Confira no PLOT: levantar a ponta deve dar pr > 0.
+#define STICK_DIR -1.0f // na montagem atual o +Y aponta para a mão
 
 // Inverta se a placa for montada "ao contrário": o yaw deve crescer para a
 // direita do baterista quando ele gira a baqueta em torno do eixo vertical.
@@ -122,7 +143,7 @@ static bool imuInit()
 
     imuWrite(0x6B, 0x01); // clock = PLL do giroscópio X (era 0x00)
     imuWrite(0x1C, 0x10); // ACCEL_CONFIG: ±8 g  (AFS_SEL = 2 -> 4096 LSB/g)
-    imuWrite(0x1B, 0x00); // GYRO_CONFIG:  ±250 dps (131 LSB/dps)
+    imuWrite(0x1B, 0x18); // GYRO_CONFIG:  ±2000 dps (FS_SEL = 3 -> 16.4 LSB/dps)
     imuWrite(0x1A, 0x03); // CONFIG: DLPF ~44 Hz
 
     if (!imuReadRaw(0x75, &imuWho, 1)) // WHO_AM_I
@@ -158,6 +179,17 @@ static bool imuReadSample(ImuSample &s)
 // ---------------------------------------------------------------------------
 // Detector de golpe
 // ---------------------------------------------------------------------------
+
+struct DiagResult
+{
+    float peakG;     // maior |a_linear| do episódio
+    float maxRise;   // maior subida entre amostras (g/amostra)
+    uint16_t durMs;
+    bool thrOk;      // alguma amostra passou do limiar
+    bool jerkOk;     // alguma amostra passou do jerk mínimo
+    bool bothOk;     // limiar e jerk na mesma amostra (condição de disparo)
+    bool hit;        // o detector realmente disparou
+};
 
 struct Hit
 {
@@ -275,8 +307,33 @@ public:
             break;
         }
 
+        if (diagOn_)
+        {
+            diagStep(mag, rise, s.t_us, fired);
+        }
+
+        lastMag_ = mag;
         prevMag_ = mag;
         return fired;
+    }
+
+    // Diagnóstico: liga/desliga e entrega o último episódio fechado.
+    void setDiag(bool on)
+    {
+        diagOn_ = on;
+        diagOpen_ = false;
+        diagReady_ = false;
+    }
+
+    bool takeDiag(DiagResult &out)
+    {
+        if (!diagReady_)
+        {
+            return false;
+        }
+        out = diagRes_;
+        diagReady_ = false;
+        return true;
     }
 
     // Ajustáveis em runtime via CFG
@@ -321,7 +378,57 @@ public:
     // nem o yaw congelado com base nesse intervalo.
     bool isArmed() const { return state_ == ARMED; }
 
+    // |a_linear| da última amostra, para o PLOT.
+    float lastMag() const { return lastMag_; }
+
 private:
+    void diagStep(float mag, float rise, uint32_t t, bool fired)
+    {
+        if (!diagOpen_)
+        {
+            if (mag <= DIAG_FLOOR_G)
+            {
+                return;
+            }
+            diagOpen_ = true;
+            diagStart_ = t;
+            diagLastAbove_ = t;
+            diagRes_ = DiagResult{0.0f, 0.0f, 0, false, false, false, false};
+        }
+
+        if (mag > DIAG_FLOOR_G)
+        {
+            diagLastAbove_ = t;
+        }
+        if (mag > diagRes_.peakG)
+        {
+            diagRes_.peakG = mag;
+        }
+        if (rise > diagRes_.maxRise)
+        {
+            diagRes_.maxRise = rise;
+        }
+        const bool thrNow = mag > thr_;
+        const bool jerkNow = rise > jerk_;
+        diagRes_.thrOk = diagRes_.thrOk || thrNow;
+        diagRes_.jerkOk = diagRes_.jerkOk || jerkNow;
+        diagRes_.bothOk = diagRes_.bothOk || (thrNow && jerkNow);
+        diagRes_.hit = diagRes_.hit || fired;
+
+        const bool quiet = (t - diagLastAbove_) >= DIAG_QUIET_US;
+        const bool tooLong = (t - diagStart_) >= DIAG_MAX_US;
+        if (quiet || tooLong)
+        {
+            diagRes_.durMs = (uint16_t)((diagLastAbove_ - diagStart_) / 1000UL);
+            diagReady_ = true;
+            diagOpen_ = false;
+        }
+    }
+
+    bool diagOn_ = false, diagOpen_ = false, diagReady_ = false;
+    uint32_t diagStart_ = 0, diagLastAbove_ = 0;
+    DiagResult diagRes_{};
+
     static const uint8_t IDLE = 0;
     static const uint8_t ARMED = 1;
     static const uint8_t QUIET = 2;
@@ -345,7 +452,7 @@ private:
     bool primed_ = false;
     uint8_t state_ = IDLE;
     float gx_ = 0.0f, gy_ = 0.0f, gz_ = 0.0f;
-    float prevMag_ = 0.0f, peak_ = 0.0f;
+    float prevMag_ = 0.0f, peak_ = 0.0f, lastMag_ = 0.0f;
     float crossYaw_ = 0.0f, crossPitch_ = 0.0f;
     uint32_t tCross_ = 0, blockUntil_ = 0, quietSince_ = 0;
 
@@ -379,6 +486,11 @@ const float STILL_BIAS_TAU_S = 2.0f;
 bool yawStill = false;
 uint32_t yawStillSinceUs = 0;
 
+// Taxa de inclinação da baqueta (dps), com sinal: positiva quando a ponta
+// sobe, negativa quando desce (depende de STICK_AXIS/STICK_DIR corretos).
+// Base do detector de golpe por giroscópio.
+float pitchRateDps = 0.0f;
+
 static float normalizeAngle(float deg)
 {
     while (deg >= 180.0f)
@@ -398,14 +510,14 @@ static void stickAxis(float &ex, float &ey, float &ez)
 {
 #if STICK_AXIS == 1
     ex = 0.0f;
-    ey = 1.0f;
+    ey = STICK_DIR;
     ez = 0.0f;
 #elif STICK_AXIS == 2
     ex = 0.0f;
     ey = 0.0f;
-    ez = 1.0f;
+    ez = STICK_DIR;
 #else
-    ex = 1.0f;
+    ex = STICK_DIR;
     ey = 0.0f;
     ez = 0.0f;
 #endif
@@ -435,7 +547,7 @@ static float rawPitchDeg(float ax, float ay, float az)
     const float offB = ay;
 #endif
 
-    return atan2f(along, sqrtf(offA * offA + offB * offB)) * ORI_RAD_TO_DEG;
+    return atan2f(along * STICK_DIR, sqrtf(offA * offA + offB * offB)) * ORI_RAD_TO_DEG;
 }
 
 // Taxa de azimute da baqueta. Não é simplesmente a componente do giroscópio
@@ -473,6 +585,21 @@ static void updateOrientation(const ImuSample &s)
     stickAxis(ex, ey, ez);
     const float axisDotUp = ex * ux + ey * uy + ez * uz;
     const float h2 = 1.0f - axisDotUp * axisDotUp;
+
+    // pitch = asin(e·û). No referencial da placa, û gira como -ω×û, então
+    //   d(e·û)/dt = ω·(e×û)   e   pitch' = ω·(e×û) / sqrt(1 - (e·û)²).
+    // Com a baqueta quase vertical a inclinação é mal definida: zera.
+    if (h2 > 0.04f)
+    {
+        const float cx = ey * uz - ez * uy;
+        const float cy = ez * ux - ex * uz;
+        const float cz = ex * uy - ey * ux;
+        pitchRateDps = (wx * cx + wy * cy + wz * cz) / sqrtf(h2);
+    }
+    else
+    {
+        pitchRateDps = 0.0f;
+    }
 
     // Parado = giroscópio corrigido pequeno e gravidade próxima de 1 g.
     // Não usa o estado do detector durante o golpe: o acelerômetro satura.
@@ -522,6 +649,139 @@ static void updateOrientation(const ImuSample &s)
 
     pitchDeg = rawPitchDeg(gx, gy, gz) - pitchOffsetDeg;
 }
+
+// ---------------------------------------------------------------------------
+// Detector de golpe por giroscópio (padrão para golpes no ar)
+// ---------------------------------------------------------------------------
+//
+// No ar não há impacto: o golpe é a baqueta DESCENDO rápido e FREANDO de
+// repente. O detector por aceleração confunde isso com qualquer movimento
+// (girar a baqueta já gera aceleração na ponta) e só envia o HIT no fim da
+// janela. Aqui o critério é a taxa de inclinação (pitchRateDps):
+//   1. armar quando a ponta desce mais rápido que `down` dps;
+//   2. acompanhar a velocidade máxima da descida;
+//   3. disparar quando ela cai abaixo de `stop` × pico — a freada;
+//   4. só vale se a freada vier até `slow` ms depois do pico: abaixar a
+//      baqueta devagar desacelera aos poucos e não vira golpe.
+// Levantar a baqueta (pr > 0) e o rebote nunca armam o detector.
+
+const float GYRO_DOWN_DPS = 150.0f;          // descida mínima para armar
+const float GYRO_STOP_FRAC = 0.30f;          // fração do pico que marca a freada
+const uint32_t GYRO_SLOW_US = 80000UL;       // pico → freada mais lento que isso não é golpe
+const float GYRO_V_MAX_DPS = 1200.0f;        // velocidade de descida que dá v=127
+const float GYRO_REARM_FRAC = 0.5f;          // rearma abaixo de down × 0,5
+
+class GyroStrikeDetector
+{
+public:
+    bool update(float pr, float lin, uint32_t t, float yaw, float pitch, Hit &out)
+    {
+        const float speed = -pr; // velocidade de descida (positiva descendo)
+        bool fired = false;
+
+        switch (state_)
+        {
+        case IDLE:
+            if ((int32_t)(t - blockUntil_) >= 0 && speed > down_)
+            {
+                state_ = DOWN;
+                peakDps_ = speed;
+                tPeak_ = t;
+                maxLin_ = lin;
+            }
+            break;
+
+        case DOWN:
+        {
+            if (lin > maxLin_)
+            {
+                maxLin_ = lin;
+            }
+            if (speed > peakDps_)
+            {
+                peakDps_ = speed;
+                tPeak_ = t;
+            }
+
+            const float stopAt = peakDps_ * stopFrac_;
+            if (speed < stopAt)
+            {
+                if ((uint32_t)(t - tPeak_) <= slowUs_)
+                {
+                    // Cruzamento da freada entre duas amostras.
+                    const float drop = prevSpeed_ - speed;
+                    float f = (drop > 1e-3f) ? (stopAt - speed) / drop : 0.0f;
+                    f = constrain(f, 0.0f, 1.0f);
+
+                    out.t_us = t - (uint32_t)(f * PERIOD_US);
+                    out.peakG = maxLin_;
+                    out.yaw = yaw;
+                    out.pitch = pitch;
+                    out.vel = velocity(peakDps_);
+                    blockUntil_ = out.t_us + refrUs_;
+                    fired = true;
+                    state_ = REARM;
+                }
+                else
+                {
+                    state_ = IDLE; // desaceleração lenta: só abaixou a baqueta
+                }
+            }
+            break;
+        }
+
+        // Histerese: com pico alto, a freada (30% do pico) ainda pode estar
+        // acima de `down`; sem esperar a descida acabar, redispararia.
+        case REARM:
+            if (speed < down_ * GYRO_REARM_FRAC &&
+                (int32_t)(t - blockUntil_) >= 0)
+            {
+                state_ = IDLE;
+            }
+            break;
+        }
+
+        prevSpeed_ = speed;
+        return fired;
+    }
+
+    void reset()
+    {
+        state_ = IDLE;
+        blockUntil_ = 0;
+        prevSpeed_ = 0.0f;
+    }
+
+    bool isDown() const { return state_ == DOWN; }
+
+    bool enabled = true; // false = usa o detector por aceleração
+    float down_ = GYRO_DOWN_DPS;
+    float stopFrac_ = GYRO_STOP_FRAC;
+    uint32_t slowUs_ = GYRO_SLOW_US;
+    float vMaxDps_ = GYRO_V_MAX_DPS;
+    uint32_t refrUs_ = MIN_HIT_INTERVAL_US;
+
+private:
+    static const uint8_t IDLE = 0;
+    static const uint8_t DOWN = 1;
+    static const uint8_t REARM = 2;
+
+    // Mesma curva perceptual do detector por aceleração, sobre a velocidade
+    // de descida. Mínimo 1: v=0 seria um golpe mudo no app.
+    uint8_t velocity(float peakDps) const
+    {
+        float t = (peakDps - down_) / (vMaxDps_ - down_);
+        t = constrain(t, 0.0f, 1.0f);
+        const uint8_t v = (uint8_t)(127.0f * powf(t, 0.6f) + 0.5f);
+        return v < 1 ? 1 : v;
+    }
+
+    uint8_t state_ = IDLE;
+    float peakDps_ = 0.0f, prevSpeed_ = 0.0f, maxLin_ = 0.0f;
+    uint32_t tPeak_ = 0, blockUntil_ = 0;
+};
+
+GyroStrikeDetector gyroDet;
 
 static void resetOrientationReference(float ax, float ay, float az)
 {
@@ -612,6 +872,60 @@ double calSumGx2 = 0.0, calSumGy2 = 0.0, calSumGz2 = 0.0;
 char cmdBuf[64];
 uint8_t cmdLen = 0;
 
+// Estado do PLOT. 0 = desligado; senão, quantas amostras por linha.
+uint8_t plotDecim = 0;
+uint8_t plotCount = 0;
+float plotLin = 0.0f, plotGyr = 0.0f, plotPr = 0.0f;
+bool plotArmed = false, plotHit = false;
+
+// Acumula o máximo do bloco e imprime uma linha a cada plotDecim amostras.
+// Séries: lin = |a - gravidade| (g), thr = limiar do detector ativo (em g no
+// modo aceleração; -down/100 no modo giroscópio, para comparar com pr),
+// arm = detector ativo armado, hit = marcador no instante do disparo,
+// gyr = |ω| / 100 (centenas de dps), pr = taxa de inclinação / 100, com sinal
+// (negativa = ponta descendo).
+static void plotSample(float lin, float gyrDps, float prDps, bool armed, bool hit)
+{
+    if (lin > plotLin)
+    {
+        plotLin = lin;
+    }
+    if (gyrDps > plotGyr)
+    {
+        plotGyr = gyrDps;
+    }
+    // Com sinal: guarda o valor de maior módulo do bloco.
+    if (fabsf(prDps) > fabsf(plotPr))
+    {
+        plotPr = prDps;
+    }
+    plotArmed = plotArmed || armed;
+    plotHit = plotHit || hit;
+
+    if (++plotCount < plotDecim)
+    {
+        return;
+    }
+
+    char b[112];
+    int len = snprintf(b, sizeof b,
+                       "lin:%.2f,thr:%.2f,arm:%.1f,hit:%.1f,gyr:%.2f,pr:%.2f\r\n",
+                       plotLin,
+                       gyroDet.enabled ? -gyroDet.down_ / 100.0f : detector.threshold(),
+                       plotArmed ? 0.5f : 0.0f,
+                       plotHit ? 7.0f : 0.0f,
+                       plotGyr / 100.0f,
+                       plotPr / 100.0f);
+    sendLine(b, len);
+
+    plotCount = 0;
+    plotLin = 0.0f;
+    plotGyr = 0.0f;
+    plotPr = 0.0f;
+    plotArmed = false;
+    plotHit = false;
+}
+
 static void copyToken(char *dst, size_t cap, const char *src)
 {
     size_t i = 0;
@@ -641,10 +955,10 @@ static void sendHello()
 {
     char b[112];
 
-    int len = snprintf(b, sizeof b, "HELLO id=%s fw=0.2.0\r\n", DEVICE_ID);
+    int len = snprintf(b, sizeof b, "HELLO id=%s fw=0.3.0\r\n", DEVICE_ID);
     sendLine(b, len);
 
-    len = snprintf(b, sizeof b, "IMU who=0x%02X addr=0x%02X accel=8g gyro=250dps fs=%lu\r\n",
+    len = snprintf(b, sizeof b, "IMU who=0x%02X addr=0x%02X accel=8g gyro=2000dps fs=%lu\r\n",
                    imuWho, SENSOR_ADDR, (unsigned long)(1000000UL / PERIOD_US));
     sendLine(b, len);
 
@@ -784,6 +1098,7 @@ static void finishCal()
     gyroBiasZ = (float)(calSumGz / n);
 
     detector.prime(gx, gy, gz);
+    gyroDet.reset();
     resetOrientationReference(gx, gy, gz);
 
     // |g| deveria ser ~1.000. Longe disso revela erro de escala ou de offset
@@ -824,6 +1139,7 @@ static void applyCfg(char *args)
         else if (!strcmp(tok, "refr"))
         {
             detector.setRefractoryMs((uint16_t)constrain(v, 0.0f, 1000.0f));
+            gyroDet.refrUs_ = (uint32_t)constrain(v, 0.0f, 1000.0f) * 1000UL;
         }
         else if (!strcmp(tok, "win"))
         {
@@ -837,6 +1153,63 @@ static void applyCfg(char *args)
                        (unsigned)detector.refractoryMs(),
                        (unsigned)detector.windowMs(),
                        detector.jerk());
+    sendLine(b, len);
+}
+
+// GYRO [on|off] [down=150] [stop=0.30] [slow=80] [vmax=1200]
+// on = detector por giroscópio (golpe no ar), off = detector por aceleração.
+static void applyGyro(char *args)
+{
+    for (char *tok = strtok(args, " "); tok != nullptr; tok = strtok(nullptr, " "))
+    {
+        if (!strcmp(tok, "on"))
+        {
+            gyroDet.enabled = true;
+            gyroDet.reset();
+            continue;
+        }
+        if (!strcmp(tok, "off"))
+        {
+            gyroDet.enabled = false;
+            continue;
+        }
+
+        char *eq = strchr(tok, '=');
+        if (eq == nullptr)
+        {
+            continue;
+        }
+        *eq = 0;
+        const float v = atof(eq + 1);
+
+        if (!strcmp(tok, "down"))
+        {
+            gyroDet.down_ = constrain(v, 20.0f, 1500.0f);
+        }
+        else if (!strcmp(tok, "stop"))
+        {
+            gyroDet.stopFrac_ = constrain(v, 0.05f, 0.9f);
+        }
+        else if (!strcmp(tok, "slow"))
+        {
+            gyroDet.slowUs_ = (uint32_t)constrain(v, 10.0f, 500.0f) * 1000UL;
+        }
+        else if (!strcmp(tok, "vmax"))
+        {
+            gyroDet.vMaxDps_ = constrain(v, 100.0f, 2000.0f);
+        }
+    }
+
+    // vmax precisa ficar acima de down, senão a curva de velocity divide por ~0.
+    if (gyroDet.vMaxDps_ < gyroDet.down_ + 50.0f)
+    {
+        gyroDet.vMaxDps_ = gyroDet.down_ + 50.0f;
+    }
+
+    char b[96];
+    int len = snprintf(b, sizeof b, "GYRO ok on=%u down=%.0f stop=%.2f slow=%lu vmax=%.0f\r\n",
+                       gyroDet.enabled ? 1U : 0U, gyroDet.down_, gyroDet.stopFrac_,
+                       (unsigned long)(gyroDet.slowUs_ / 1000UL), gyroDet.vMaxDps_);
     sendLine(b, len);
 }
 
@@ -874,9 +1247,47 @@ static void handleCommand(char *line)
         startCal();
         return;
     }
+    if (!strcmp(line, "GYRO"))
+    {
+        applyGyro(args);
+        return;
+    }
     if (!strcmp(line, "STAT?"))
     {
         sendStat();
+        return;
+    }
+    if (!strcmp(line, "DIAG"))
+    {
+        const bool on = !strcmp(args, "on");
+        detector.setDiag(on);
+        char b[32];
+        int len = snprintf(b, sizeof b, "DIAG ok %s\r\n", on ? "on" : "off");
+        sendLine(b, len);
+        return;
+    }
+    // PLOT on | PLOT off | PLOT <n> (n amostras por linha, 1..20)
+    if (!strcmp(line, "PLOT"))
+    {
+        if (!strcmp(args, "on"))
+        {
+            plotDecim = PLOT_DEFAULT_DECIM;
+        }
+        else if (!strcmp(args, "off") || *args == 0)
+        {
+            plotDecim = 0;
+        }
+        else
+        {
+            plotDecim = (uint8_t)constrain(atoi(args), 1, (int)PLOT_MAX_DECIM);
+        }
+        plotCount = 0;
+        plotLin = plotGyr = plotPr = 0.0f;
+        plotArmed = plotHit = false;
+
+        char b[40];
+        int len = snprintf(b, sizeof b, "PLOT ok decim=%u\r\n", (unsigned)plotDecim);
+        sendLine(b, len);
         return;
     }
     if (!strcmp(line, "ORI?"))
@@ -936,7 +1347,7 @@ void setup()
     const bool imuOk = imuInit();
 
     char b[112];
-    int n = snprintf(b, sizeof b, "BOOT SPACEDRUM fw=0.2.0 id=%s\r\n", DEVICE_ID);
+    int n = snprintf(b, sizeof b, "BOOT SPACEDRUM fw=0.3.0 id=%s\r\n", DEVICE_ID);
     sendLineBoot(b, n);
 
     if (!imuOk)
@@ -948,7 +1359,7 @@ void setup()
         return; // segue no loop para diagnóstico, apenas sem amostrar
     }
 
-    n = snprintf(b, sizeof b, "IMU who=0x%02X addr=0x%02X accel=8g gyro=250dps fs=%lu\r\n",
+    n = snprintf(b, sizeof b, "IMU who=0x%02X addr=0x%02X accel=8g gyro=2000dps fs=%lu\r\n",
                  imuWho, SENSOR_ADDR, (unsigned long)(1000000UL / PERIOD_US));
     sendLineBoot(b, n);
 
@@ -1059,8 +1470,39 @@ void loop()
             {
                 updateOrientation(sample);
 
-                Hit hit;
-                if (detector.update(sample, yawDeg, pitchDeg, hit))
+                // O detector por aceleração roda sempre: ele mantém a
+                // estimativa de gravidade usada pela orientação. Só o
+                // detector ativo gera HIT.
+                Hit accHit;
+                const bool accFired = detector.update(sample, yawDeg, pitchDeg, accHit);
+
+                Hit gyroHit;
+                const bool gyroFired = gyroDet.update(pitchRateDps, detector.lastMag(),
+                                                      sample.t_us, yawDeg, pitchDeg, gyroHit);
+
+                const bool fired = gyroDet.enabled ? gyroFired : accFired;
+                const Hit &hit = gyroDet.enabled ? gyroHit : accHit;
+                const bool armed = gyroDet.enabled ? gyroDet.isDown() : detector.isArmed();
+
+                // Com PLOT ligado, só sai o gráfico: linhas de texto HIT/DIAG
+                // atrapalham o Serial Plotter. O disparo aparece na série "hit".
+                if (plotDecim > 0)
+                {
+                    const float wx = sample.gx - gyroBiasX;
+                    const float wy = sample.gy - gyroBiasY;
+                    const float wz = sample.gz - gyroBiasZ;
+                    plotSample(detector.lastMag(),
+                               sqrtf(wx * wx + wy * wy + wz * wz),
+                               pitchRateDps,
+                               armed, fired);
+                    if (fired)
+                    {
+                        hits++;
+                    }
+                    DiagResult discard;
+                    detector.takeDiag(discard);
+                }
+                else if (fired)
                 {
                     char b[96];
                     int n = snprintf(b, sizeof b,
@@ -1070,6 +1512,18 @@ void loop()
                                      hit.yaw, hit.pitch);
                     sendLine(b, n);
                     hits++;
+                }
+
+                DiagResult d;
+                if (detector.takeDiag(d))
+                {
+                    char b[112];
+                    int n = snprintf(b, sizeof b,
+                                     "DIAG peak=%.2f rise=%.3f dur=%u thr=%s jerk=%s hit=%s\r\n",
+                                     d.peakG, d.maxRise, (unsigned)d.durMs,
+                                     d.thrOk ? "ok" : "no", d.jerkOk ? "ok" : "no",
+                                     d.hit ? "yes" : "no");
+                    sendLine(b, n);
                 }
             }
         }
