@@ -107,7 +107,7 @@ export class MockTransport implements SerialTransport {
   }
 
   private imuLine(): string {
-    return 'IMU who=0x70 addr=0x68 accel=8g gyro=250dps fs=400'
+    return 'IMU who=0x70 addr=0x68 accel=8g gyro=2000dps fs=400'
   }
 
   private cfgLine(): string {
