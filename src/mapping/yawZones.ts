@@ -35,9 +35,13 @@ export const DEFAULT_YAW_SECTORS: YawSector[] = [
   { piece: 'tom', start: 20, end: 180 },
 ]
 
+export const DEFAULT_PEDAL_PIECE: PieceId = 'kick'
+
 export interface MappingSettings {
   source: MappingSource
   sectors: YawSector[]
+  /** Peça tocada pelo pedal, em qualquer fonte. Padrão: bumbo. */
+  pedalPiece: PieceId
   /** Date.now() do último CAL bem-sucedido, ou null. */
   lastCalibrationAt: number | null
 }
@@ -118,10 +122,24 @@ export function sectorFor(
  */
 export function classifyHit(
   hit: HitEvent,
-  settings: Pick<MappingSettings, 'source' | 'sectors'>,
+  settings: Pick<MappingSettings, 'source' | 'sectors'> & Partial<Pick<MappingSettings, 'pedalPiece'>>,
   fallbackPiece: PieceId,
   camera?: CameraClassifier,
 ): MappingDecision {
+  // O pedal vale em qualquer modo: é um acelerômetro no pé, então nem o yaw,
+  // nem a câmera, nem o seletor de peça se aplicam. Toca a peça configurada
+  // para ele (bumbo por padrão).
+  if (hit.device === 'pedal') {
+    return {
+      piece: settings.pedalPiece ?? DEFAULT_PEDAL_PIECE,
+      source: settings.source,
+      confidence: 1,
+      yaw: hit.yaw,
+      pitch: hit.pitch,
+      reason: 'pedal',
+    }
+  }
+
   if (settings.source === 'selected') {
     return {
       piece: fallbackPiece,
@@ -130,18 +148,6 @@ export function classifyHit(
       yaw: hit.yaw,
       pitch: hit.pitch,
       reason: 'source-selected',
-    }
-  }
-
-  // O pedal é um acelerômetro no pé: nem o yaw nem a câmera valem para ele.
-  if (hit.device === 'pedal') {
-    return {
-      piece: 'kick',
-      source: settings.source,
-      confidence: 1,
-      yaw: hit.yaw,
-      pitch: hit.pitch,
-      reason: 'pedal',
     }
   }
 

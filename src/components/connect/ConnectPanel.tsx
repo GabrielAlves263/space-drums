@@ -68,7 +68,7 @@ function DeviceRow({
 }) {
   const { sessions, connect, disconnect, simulateHit } = useSerial()
   const status = sessions[id]
-  const pulse = useHitPulse(status?.device ?? id)
+  const pulse = useHitPulse(id)
   const connected = status !== undefined && status.phase !== 'closed'
   const busy = status?.phase === 'connecting'
 

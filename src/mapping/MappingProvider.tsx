@@ -48,6 +48,10 @@ export function MappingProvider({ children }: { children: ReactNode }) {
     setSettings((prev) => ({ ...prev, source }))
   }, [])
 
+  const setPedalPiece = useCallback((pedalPiece: PieceId) => {
+    setSettings((prev) => ({ ...prev, pedalPiece }))
+  }, [])
+
   const setSectors = useCallback((sectors: YawSector[]) => {
     setSettings((prev) => ({ ...prev, sectors }))
   }, [])
@@ -82,12 +86,14 @@ export function MappingProvider({ children }: { children: ReactNode }) {
       source: settings.source,
       sectors: settings.sectors,
       lastCalibrationAt: settings.lastCalibrationAt,
+      pedalPiece: settings.pedalPiece,
+      setPedalPiece,
       setSource,
       setSectors,
       resetSectors,
       classify,
     }),
-    [settings, setSource, setSectors, resetSectors, classify],
+    [settings, setPedalPiece, setSource, setSectors, resetSectors, classify],
   )
 
   return <MappingContext.Provider value={value}>{children}</MappingContext.Provider>

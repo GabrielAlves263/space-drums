@@ -8,6 +8,9 @@ export interface MappingContextValue {
   sectors: YawSector[]
   /** Date.now() do último CAL bem-sucedido, ou null. */
   lastCalibrationAt: number | null
+  /** Peça tocada pelo pedal em qualquer fonte (padrão: bumbo). */
+  pedalPiece: PieceId
+  setPedalPiece: (piece: PieceId) => void
   setSource: (source: MappingSource) => void
   setSectors: (sectors: YawSector[]) => void
   resetSectors: () => void

@@ -61,7 +61,7 @@ function reasonText(decision: MappingDecision): string {
     case 'source-selected':
       return 'Fonte: peça selecionada'
     case 'pedal':
-      return 'Pedal: sempre bumbo'
+      return 'Pedal: peça fixa do pedal'
     case 'no-yaw':
       return 'Sem yaw no HIT: usando a peça selecionada'
     case 'sector':
@@ -110,6 +110,8 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
     setSource,
     resetSectors,
     classify,
+    pedalPiece,
+    setPedalPiece,
   } = useMapping()
 
   const { status: cameraStatus, error: cameraError, start: startCamera } = useCamera()
@@ -269,6 +271,27 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
             )
           })}
         </div>
+      </section>
+
+      <section className="mt-5">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-[11px] font-bold tracking-widest text-neutral-400">PEDAL</h3>
+          <select
+            value={pedalPiece}
+            onChange={(event) => setPedalPiece(event.target.value as PieceId)}
+            aria-label="Peça tocada pelo pedal"
+            className="cursor-pointer rounded-md border border-card-border bg-black/40 px-2 py-1 text-[11px] text-neutral-200"
+          >
+            {PIECES.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p className="mt-1 text-[10px] leading-relaxed text-neutral-500">
+          O pedal toca sempre esta peça, em qualquer fonte de mapeamento. Padrão: bumbo.
+        </p>
       </section>
 
       {source === 'camera' ? (
