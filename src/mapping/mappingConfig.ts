@@ -1,5 +1,6 @@
 import { isPieceId } from '@/settings/pieces'
 import {
+  DEFAULT_PEDAL_PIECE,
   DEFAULT_YAW_SECTORS,
   type MappingSettings,
   type MappingSource,
@@ -14,6 +15,7 @@ export function createDefaultMappingSettings(): MappingSettings {
   return {
     source: 'selected',
     sectors: DEFAULT_YAW_SECTORS.map((sector) => ({ ...sector })),
+    pedalPiece: DEFAULT_PEDAL_PIECE,
     lastCalibrationAt: null,
   }
 }
@@ -56,6 +58,10 @@ export function loadMappingSettings(): MappingSettings {
     return {
       source,
       sectors: parseSectors(parsed.sectors) ?? defaults.sectors,
+      pedalPiece:
+        typeof parsed.pedalPiece === 'string' && isPieceId(parsed.pedalPiece)
+          ? parsed.pedalPiece
+          : defaults.pedalPiece,
       lastCalibrationAt:
         typeof parsed.lastCalibrationAt === 'number' &&
         Number.isFinite(parsed.lastCalibrationAt) &&
