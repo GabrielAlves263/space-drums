@@ -2,6 +2,7 @@ import { Navigate, createBrowserRouter } from 'react-router-dom'
 import { LoginPage } from '@/pages/LoginPage'
 import { RegisterPage } from '@/pages/RegisterPage'
 import { DashboardPage } from '@/pages/DashboardPage'
+import { CameraDemoPage } from '@/camera/CameraDemo'
 import { getToken } from '@/components/auth/useFakeAuth'
 import type { JSX } from 'react'
 
@@ -19,6 +20,14 @@ export const router = createBrowserRouter([
     element: (
       <RequireAuth>
         <DashboardPage />
+      </RequireAuth>
+    ),
+  },
+  {
+    path: '/camera-demo',
+    element: (
+      <RequireAuth>
+        <CameraDemoPage />
       </RequireAuth>
     ),
   },

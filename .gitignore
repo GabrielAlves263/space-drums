@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Assets do módulo de câmera (npm run camera:assets)
+public/models/
+public/wasm/

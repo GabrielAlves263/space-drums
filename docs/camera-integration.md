@@ -20,6 +20,10 @@ O app é uma SPA **React 19 + Vite + TypeScript**, roda no navegador (Chrome/Edg
 
 Enquanto o módulo de câmera é desenvolvido, o app tem um modo temporário de mapeamento por **yaw do giroscópio** (fonte `yaw`). A câmera será a fonte definitiva (`camera`). O contrato abaixo é o alvo estável entre as duas partes.
 
+### Status
+
+Implementado em `src/camera/` (módulo) e `src/mapping/cameraZones.ts` (zonas do app). Desvios deliberados do rascunho: o sinal de `dx` segue o lado do baterista (não o x cru), `dy` é corrigido pela proporção do vídeo, e a zona alta direita toca crash (kit sem ride). Veja `src/camera/README.md`.
+
 ### Estado atual do lado do app (modo A)
 
 - O firmware já envia `yaw`/`pitch` no `HIT` e responde `ORI?` com a orientação ao vivo.

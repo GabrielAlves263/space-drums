@@ -87,7 +87,8 @@ Placa → host: `HIT d=<device> v=<0..127> t=<µs desde o boot> peak=<g> yaw=<gr
 
 - `src/hardware/` — parser do protocolo, sessão do dispositivo (handshake, clock, calibração) e transportes (`webSerial`, `mock`).
 - `src/audio/` — AudioContext único, banco de amostras, agendamento por timestamp e playback com velocity/pitch/pan.
-- `src/mapping/` — fonte de mapeamento (`selected`/`yaw`/`camera`), setores angulares do yaw, classificação com confiança e persistência em `localStorage`.
+- `src/mapping/` — fonte de mapeamento (`selected`/`yaw`/`camera`), setores angulares do yaw, zonas da câmera (`cameraZones.ts`), classificação com confiança (decidida uma vez por golpe) e persistência em `localStorage`.
+- `src/camera/` — módulo de câmera (MediaPipe Pose no navegador): tracker, suavização One Euro, buffer temporal, provider e demo. O preview persistente é `components/camera/CameraDock`.
 - `src/settings/` — ajustes por peça (sample, volume, threshold, pitch, pan), persistidos em `localStorage`.
 - O slider **Threshold** é invertido em relação ao firmware: slider alto = mais sensível. `thr_g = 3,0 − (slider/100)·2,5`, ou seja, slider 94 reproduz o padrão de 0,65 g.
 - As amostras em `public/samples/` são sintéticas, geradas por `node scripts/gen-samples.mjs`.

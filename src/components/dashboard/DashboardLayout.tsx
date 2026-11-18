@@ -8,6 +8,8 @@ import { ConnectPanel } from '@/components/connect/ConnectPanel'
 import { SamplePanel } from '@/components/sample/SamplePanel'
 import { MetronomePanel } from '@/components/metronome/MetronomePanel'
 import { MappingPanel } from '@/components/mapping/MappingPanel'
+import { CameraPanel } from '@/components/camera/CameraPanel'
+import { CameraDock } from '@/components/camera/CameraDock'
 import { useSerial } from '@/hardware/useSerial'
 import { tuningFromSlider } from '@/hardware/tuning'
 import { useSampleSettings } from '@/settings/useSampleSettings'
@@ -137,8 +139,11 @@ export function DashboardLayout() {
           {panel === 'sample' && <SamplePanel piece={piece} />}
           {panel === 'metronome' && <MetronomePanel />}
           {panel === 'mapping' && <MappingPanel piece={piece} />}
+          {panel === 'camera' && <CameraPanel />}
         </aside>
       </main>
+
+      <CameraDock />
     </div>
   )
 }

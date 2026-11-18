@@ -1,20 +1,33 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useCamera } from '@/camera/useCamera'
 import { useSerial } from '@/hardware/useSerial'
 import type { HitEvent } from '@/hardware/types'
 import type { PieceId } from '@/settings/pieces'
+import { DEFAULT_CAMERA_ZONES, classifyCameraHit } from './cameraZones'
 import { loadMappingSettings, saveMappingSettings } from './mappingConfig'
 import { MappingContext, type MappingContextValue } from './mappingContext'
 import {
   DEFAULT_YAW_SECTORS,
   classifyHit,
+  type MappingDecision,
   type MappingSource,
   type YawSector,
 } from './yawZones'
 
 export function MappingProvider({ children }: { children: ReactNode }) {
   const { subscribeCalibrations } = useSerial()
+  const { tracker } = useCamera()
   const [settings, setSettings] = useState(loadMappingSettings)
+
+  // A decisão é tomada UMA vez, no instante do golpe, e reaproveitada por quem
+  // consultar depois (flash do kit, painel). No modo câmera, reclassificar no
+  // render usaria a posição da mão de agora, não a do golpe.
+  // O cache vale por configuração: trocar fonte/setores descarta as decisões.
+  const decisions = useRef({
+    settings,
+    map: new WeakMap<HitEvent, MappingDecision>(),
+  })
 
   useEffect(() => {
     saveMappingSettings(settings)
@@ -47,8 +60,21 @@ export function MappingProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const classify = useCallback(
-    (hit: HitEvent, fallbackPiece: PieceId) => classifyHit(hit, settings, fallbackPiece),
-    [settings],
+    (hit: HitEvent, fallbackPiece: PieceId) => {
+      if (decisions.current.settings !== settings) {
+        decisions.current = { settings, map: new WeakMap() }
+      }
+      const cache = decisions.current.map
+      const cached = cache.get(hit)
+      if (cached) return cached
+
+      const decision = classifyHit(hit, settings, fallbackPiece, (candidate) =>
+        classifyCameraHit(candidate, tracker, tracker.getVideoAspect(), DEFAULT_CAMERA_ZONES),
+      )
+      cache.set(hit, decision)
+      return decision
+    },
+    [settings, tracker],
   )
 
   const value = useMemo<MappingContextValue>(
