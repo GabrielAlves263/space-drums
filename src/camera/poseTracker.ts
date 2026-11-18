@@ -46,6 +46,8 @@ const STALL_GAP_MS = 120
 const DEGRADED_CONFIDENCE = 0.4
 const MIN_HAND_CONFIDENCE = 0.2
 const MIN_SHOULDER_VISIBILITY = 0.5
+/** Falhas de inferência seguidas toleradas antes de desligar a câmera. */
+const MAX_CONSECUTIVE_ERRORS = 5
 const LUMA_INTERVAL_MS = 500
 const LOW_LIGHT_LUMA = 45
 const LUMA_W = 32
@@ -128,6 +130,7 @@ export function createPoseCameraTracker(options: CameraTrackerOptions = {}): Pos
   let bodySmoother = new BodySmoother()
   let lastInferenceTs = 0
   let lastVideoTime = -1
+  let consecutiveErrors = 0
 
   let lumaCanvas: HTMLCanvasElement | null = null
   let lastLumaAt = Number.NEGATIVE_INFINITY
@@ -286,10 +289,16 @@ export function createPoseCameraTracker(options: CameraTrackerOptions = {}): Pos
         if (meta !== undefined || v.currentTime !== lastVideoTime) {
           lastVideoTime = v.currentTime
           processFrame(v, resolveCaptureTime(meta))
+          consecutiveErrors = 0
         }
       } catch (e) {
-        fail(e, 'model')
-        return
+        // Um erro isolado de inferência não derruba a câmera; só uma sequência.
+        consecutiveErrors++
+        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+          fail(e, 'model')
+          return
+        }
+        console.warn('[camera] falha de inferência (ignorada)', e)
       }
       schedule(v, token)
     }
@@ -310,6 +319,7 @@ export function createPoseCameraTracker(options: CameraTrackerOptions = {}): Pos
     bodySmoother = new BodySmoother()
     lastInferenceTs = 0
     lastVideoTime = -1
+    consecutiveErrors = 0
     luma = null
     lowLight = false
     lastLumaAt = Number.NEGATIVE_INFINITY

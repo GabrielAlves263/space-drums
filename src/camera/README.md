@@ -6,15 +6,14 @@ Implementa o contrato de `camera-integration.md` (v1.0), **Opção A**: MediaPip
 
 ```bash
 npm install
-npm run camera:assets:first-run   # 1ª vez: baixa o modelo e grava o SHA-256 em scripts/camera-assets.lock.json
-npm run camera:assets             # depois: só verifica o checksum e copia o WASM
+npm run camera:assets             # baixa o modelo, confere o SHA-256 do lock e copia o WASM
 npm run dev                       # Chrome/Edge, localhost ou HTTPS
 ```
 
 - Dashboard: ícone de câmera na barra superior (painel **Câmera**) e fonte **Câmera (C)** no painel **Mapeamento**.
 - Página de teste isolada: `/camera-demo` (zonas, FPS, latência, gravação de fixture).
-- Versione `scripts/camera-assets.lock.json` depois do primeiro download. `public/models/` e `public/wasm/` ficam no `.gitignore`.
-- Testes: `npm test`.
+- O checksum do modelo já está em `scripts/camera-assets.lock.json`. Para trocar de modelo/versão, use `npm run camera:assets:first-run` e versione o lock. `public/models/` e `public/wasm/` ficam no `.gitignore`: **rode `npm run camera:assets` em todo clone novo e no passo de build/deploy**.
+- Testes: `npm test` (usa `--root .` e `vitest.config.mjs`; no Windows, o cwd com drive em maiúscula quebrava o runner).
 
 ## Arquitetura
 
@@ -40,6 +39,7 @@ Decisões:
 - **Coordenadas cruas**: o vídeo é espelhado só por CSS e o canvas espelha `x` só ao desenhar. `side` é anatômico (landmark 15/13 = esquerda).
 - **Mãos** com confiança < 0,2 são omitidas; **`body = null`** se algum ombro tiver visibilidade < 0,5.
 - **`degraded = true`** se: latência > 150 ms, intervalo entre frames > 120 ms, luminância média < 45/255, nenhuma mão, ou melhor confiança < 0,4.
+- **Erros de inferência**: até 4 falhas seguidas são ignoradas (log); a 5ª desliga a câmera e expõe `error`.
 - **Delegate**: tenta GPU; se falhar (WebGL/modelo), tenta CPU. O delegate efetivo aparece no diagnóstico.
 - **Buffer**: 1000 ms (contrato exige ≥ 500). `getFrameAt` usa tolerância padrão de 50 ms; o app passa o valor que quiser (ex.: 120).
 - **Ponta da baqueta**: `cotovelo + (punho − cotovelo) × stickExtension` (1,5). O módulo já entrega `stickTip`.

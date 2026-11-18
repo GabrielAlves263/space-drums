@@ -23,7 +23,11 @@ export function MappingProvider({ children }: { children: ReactNode }) {
   // A decisão é tomada UMA vez, no instante do golpe, e reaproveitada por quem
   // consultar depois (flash do kit, painel). No modo câmera, reclassificar no
   // render usaria a posição da mão de agora, não a do golpe.
-  const decisions = useRef(new WeakMap<HitEvent, MappingDecision>())
+  // O cache vale por configuração: trocar fonte/setores descarta as decisões.
+  const decisions = useRef({
+    settings,
+    map: new WeakMap<HitEvent, MappingDecision>(),
+  })
 
   useEffect(() => {
     saveMappingSettings(settings)
@@ -57,13 +61,17 @@ export function MappingProvider({ children }: { children: ReactNode }) {
 
   const classify = useCallback(
     (hit: HitEvent, fallbackPiece: PieceId) => {
-      const cached = decisions.current.get(hit)
+      if (decisions.current.settings !== settings) {
+        decisions.current = { settings, map: new WeakMap() }
+      }
+      const cache = decisions.current.map
+      const cached = cache.get(hit)
       if (cached) return cached
 
       const decision = classifyHit(hit, settings, fallbackPiece, (candidate) =>
         classifyCameraHit(candidate, tracker, tracker.getVideoAspect(), DEFAULT_CAMERA_ZONES),
       )
-      decisions.current.set(hit, decision)
+      cache.set(hit, decision)
       return decision
     },
     [settings, tracker],

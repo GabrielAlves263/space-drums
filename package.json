@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "vitest run",
+    "test": "vitest run --root .",
     "camera:assets": "node scripts/download-camera-assets.mjs",
     "camera:assets:first-run": "node scripts/download-camera-assets.mjs --trust-first-use",
     "preview": "vite preview"
