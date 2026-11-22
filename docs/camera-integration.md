@@ -22,7 +22,7 @@ Enquanto o módulo de câmera é desenvolvido, o app tem um modo temporário de 
 
 ### Status
 
-Implementado em `src/camera/` (módulo) e `src/mapping/cameraZones.ts` (zonas do app). Desvios deliberados do rascunho: o sinal de `dx` segue o lado do baterista (não o x cru), `dy` é corrigido pela proporção do vídeo, e a zona alta direita toca crash (kit sem ride). Veja `src/camera/README.md`.
+Implementado em `src/camera/` (módulo) e `src/mapping/cameraZones.ts` (zonas do app). Desvios deliberados do rascunho: o sinal de `dx` segue o lado do baterista (não o x cru), `dy` é corrigido pela proporção do vídeo, a faixa alta tem crash (esquerda) e ride (direita), e as zonas têm ajuste manual (`stickOffsetY`, `dyHigh`, `dxSide`). Veja `src/camera/README.md`.
 
 ### Estado atual do lado do app (modo A)
 
@@ -218,19 +218,30 @@ Para validar no demo, desenhe as zonas padrão sobre o vídeo usando a âncora d
 chest = midpoint(ombroE, ombroD)
 w = |ombroD.x - ombroE.x|
 
-dx = (mão.x - chest.x) / w
-dy = (mão.y - chest.y) / w     // y para baixo; acima do peito = negativo
+dx = (chest.x - ponta.x) / w                    // > 0 = lado direito do baterista (x cru invertido)
+dy = ((ponta.y - chest.y) × aspect) / w - stickOffsetY
+                                                // y para baixo; acima do peito = negativo
+                                                // aspect = altura/largura do vídeo
 ```
 
-Valores iniciais (ajustáveis):
+Valores iniciais (ajustáveis pelos sliders; `DEFAULT_CAMERA_ZONES`):
 
-| Zona | Regra |
-|---|---|
-| Hi-hat | `dx < -0.45` e `dy >= -0.9` |
-| Caixa | `|dx| <= 0.45` e `dy >= -0.9` |
-| Tom | `dx > 0.45` e `dy >= -0.9` |
-| Crash | `dy < -0.9` e `dx < 0` |
-| Ride | `dy < -0.9` e `dx >= 0` |
+| Parâmetro | Padrão | Faixa | Significado |
+|---|---|---|---|
+| `dxSide` | `0.6` | `[0.2, 1.0]` | Meia-largura do snare. Simétrico: o hi-hat encolhe junto com o tom. |
+| `dyHigh` | `-0.6` | `[-1.5, 0.0]` | Linha da faixa alta. Maior (menos negativo) = linha mais baixa. |
+| `stickOffsetY` | `0` | `[0, 1.0]` | Quanto a ponta da baqueta fica acima da mão (em ombros). |
+
+| Zona | Regra | Peça |
+|---|---|---|
+| Hi-hat | `dx < -dxSide` e `dy >= dyHigh` | hi-hat |
+| Caixa | `|dx| <= dxSide` e `dy >= dyHigh` | snare |
+| Tom | `dx > dxSide` e `dy >= dyHigh` | tom |
+| Crash | `dy < dyHigh` e `dx < 0` | crash |
+| Ride | `dy < dyHigh` e `dx >= 0` | ride |
+
+A faixa alta só tem crash e ride, separados por `dx = 0`. Os valores são estimativas a calibrar com
+baquetas reais (os sliders do painel Câmera existem para isso).
 
 - O bumbo **não** vem da câmera: é o dispositivo `pedal` (acelerômetro no pé).
 - A calibração da câmera é implícita: o kit é ancorado no corpo. O app pode pedir “enquadre o tronco” e medir a qualidade.

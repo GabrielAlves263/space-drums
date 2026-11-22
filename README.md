@@ -98,14 +98,14 @@ dispositivo para `performance.now()`, compensando a latência de saída do áudi
 
 ### Mapeamento por orientação (modo A, temporário)
 
-Enquanto o módulo de câmera (modo C) não chega, o app consegue escolher a peça pelo **yaw** da
-baqueta, atrás de uma fonte de mapeamento:
+O app escolhe a peça de cada golpe por uma fonte de mapeamento: a peça selecionada, o **yaw** da
+baqueta (temporário) ou a **câmera**:
 
 | Fonte | Como decide |
 |---|---|
 | `selected` | Sempre a peça do seletor (comportamento antigo, padrão). |
-| `yaw` | Setores angulares: crash `[-180,-60)`, hi-hat `[-60,-20)`, caixa `[-20,20]`, tom `[20,180]`. O pedal sempre toca bumbo. |
-| `camera` | Reservado para o módulo de câmera; hoje cai na peça selecionada. |
+| `yaw` | Setores angulares: crash `[-180,-60)`, hi-hat `[-60,-20)`, caixa `[-20,20)`, tom `[20,80)`, ride `[80,180)`. O pedal sempre toca bumbo. |
+| `camera` | Zonas relativas ao corpo, vistas pela webcam (ajustáveis no painel Câmera). Sem câmera ligada, cai na peça selecionada. |
 
 Fluxo de teste: painel **Conectar** → modo **Demo** → conectar uma baqueta → painel
 **Mapeamento** → fonte **Orientação (A)** → **Centralizar na caixa** → usar os botões
@@ -154,8 +154,8 @@ src/
 
 ## Amostras
 
-`src/audio/samples.ts` descreve as 8 amostras de `public/samples/` (duas de kick, duas de snare,
-duas de hi-hat, crash e tom). Elas são sintéticas e podem ser regeradas com:
+`src/audio/samples.ts` descreve as 9 amostras de `public/samples/` (duas de kick, duas de snare,
+duas de hi-hat, crash, ride e tom). Elas são sintéticas e podem ser regeradas com:
 
 ```bash
 node scripts/gen-samples.mjs
@@ -168,8 +168,9 @@ Para usar gravações reais, basta substituir os `.wav` e atualizar os rótulos 
 - Autenticação e persistência de usuário são simuladas; não há backend.
 - O modo `yaw` (A) sofre **gyro drift**: funciona por poucos minutos e exige recalibração.
   Ele é temporário até o módulo de câmera (C) entrar.
-- O módulo de câmera ainda não está implementado; a fonte `camera` cai na peça selecionada.
-- O kit atual não tem **ride**: o lado direito do yaw inteiro vira tom.
+- Os valores iniciais das zonas da câmera (`DEFAULT_CAMERA_ZONES`) são estimativas: calibre com baquetas reais pelos sliders do painel Câmera e copie os valores de volta para o código.
+- A divisão tom/ride do yaw (`[20,80)`/`[80,180)`) é só uma sugestão inicial; o yaw sofre drift.
+- O `dxSide` das zonas da câmera é simétrico: o hi-hat encolhe junto com o tom.
 - O Threshold é configurado por peça, mas hoje é enviado a todas as placas conectadas.
 - O seletor de **Kit** ainda é decorativo: não altera os samples por peça.
 - Web Serial só funciona em Chromium no desktop, em `localhost` ou HTTPS.
@@ -198,7 +199,9 @@ sem o drift do yaw.
 3. Em **Mapeamento**, escolha a fonte **Câmera (C)**.
 4. Fique de frente, tronco e braços enquadrados (1,5–2,5 m), câmera parada, luz na frente.
 
-Zonas (relativas ao peito, em larguras de ombro): hi-hat à esquerda, caixa no centro, tom à direita
-e crash com a mão bem acima da cabeça; o bumbo vem do pedal. Detalhes e decisões em
+Zonas (relativas ao peito, em larguras de ombro): hi-hat à esquerda, caixa no centro (a maior),
+tom à direita; acima da linha alta, **crash** à esquerda e **ride** à direita. O bumbo vem do pedal.
+Os sliders do painel Câmera ajustam, ao vivo e com persistência, a largura do snare (`dxSide`), a
+altura da linha crash/ride (`dyHigh`) e a compensação da ponta da baqueta (`stickOffsetY`). Detalhes e decisões em
 [`src/camera/README.md`](src/camera/README.md) e [`docs/camera-integration.md`](docs/camera-integration.md).
 Nenhum frame é gravado ou enviado: o processamento é local.
