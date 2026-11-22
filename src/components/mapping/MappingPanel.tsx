@@ -38,6 +38,7 @@ const PIECE_COLORS: Record<PieceId, string> = {
   snare: 'bg-accent',
   hihat: 'bg-gold',
   crash: 'bg-sky-500',
+  ride: 'bg-violet-500',
   tom: 'bg-emerald-500',
 }
 
@@ -53,7 +54,7 @@ const ZONE_TEXT: Record<string, string> = {
   snare: 'caixa',
   tom: 'tom',
   crash: 'crash (alto, esq.)',
-  ride: 'crash (alto, dir.)',
+  ride: 'ride (alto, dir.)',
 }
 
 function reasonText(decision: MappingDecision): string {
@@ -324,7 +325,8 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
           </div>
           <p className="mt-2 rounded-lg border border-card-border bg-black/20 px-3 py-2 text-[10px] leading-relaxed text-neutral-500">
             A peça vem da posição da ponta da baqueta em relação ao seu peito: hi-hat à esquerda,
-            caixa no centro, tom à direita e crash com a mão bem acima da cabeça. A câmera chega
+            caixa no centro, tom à direita; com a mão bem acima da cabeça, crash à esquerda e ride à
+            direita. A câmera chega
             50–150 ms atrasada; o app compensa pela velocidade da mão. Sem recalibração: o corpo
             é a referência. Detalhes no painel Câmera.
           </p>

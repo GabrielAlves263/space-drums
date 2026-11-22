@@ -64,6 +64,13 @@ export const SAMPLES: SampleDef[] = [
     gain: 0.6,
   },
   {
+    id: 'ride',
+    label: 'Ride_01.wav',
+    piece: 'ride',
+    file: '/samples/ride.wav',
+    gain: 0.6,
+  },
+  {
     id: 'tom',
     label: 'Tom_01.wav',
     piece: 'tom',

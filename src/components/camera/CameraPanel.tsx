@@ -170,7 +170,7 @@ export function CameraPanel() {
         </ol>
         <p className="mt-2 text-[10px] leading-relaxed text-neutral-500">
           Hi-hat à sua esquerda, caixa no centro, tom à direita; mãos bem acima da cabeça tocam
-          crash. O bumbo vem sempre do pedal. A imagem fica só no seu computador: nada é gravado
+          crash (esquerda) ou ride (direita). O bumbo vem sempre do pedal. A imagem fica só no seu computador: nada é gravado
           nem enviado.
         </p>
         {source !== 'camera' && (

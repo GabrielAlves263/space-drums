@@ -4,6 +4,8 @@ import type { CameraFixture } from '@/camera/fixture'
 import type { CameraFrame, HandSample } from '@/camera/types'
 import type { HitEvent } from '@/hardware/types'
 import {
+  DEFAULT_CAMERA_ZONES,
+  ZONE_PIECE,
   classifyCameraHit,
   classifyZone,
   relativeToBody,
@@ -167,5 +169,40 @@ describe('classifyHit (fonte câmera)', () => {
     }))
     expect(d.piece).toBe('crash')
     expect(d.zone).toBe('crash')
+  })
+})
+
+describe('ride (faixa alta à direita do crash)', () => {
+  it('classifyZone: dx > 0 acima da linha é ride, dx < 0 é crash', () => {
+    expect(classifyZone({ dx: 0.2, dy: -1.2 })).toBe('ride')
+    expect(classifyZone({ dx: -0.2, dy: -1.2 })).toBe('crash')
+  })
+
+  it('a zona ride toca a peça ride; a crash toca a peça crash', () => {
+    expect(ZONE_PIECE.ride).toBe('ride')
+    expect(ZONE_PIECE.crash).toBe('crash')
+  })
+
+  it('classifyCameraHit com a ponta na faixa alta, lado direito do baterista, devolve ride', () => {
+    // dy ≈ -1,2 larguras de ombro e x cru menor que o peito (lado direito)
+    const tracker = play(stillFixture('right', 0.4, 0.07), 300)
+    const result = classifyCameraHit(hit('right', 1250), tracker, ASPECT)
+    expect(result.reason).toBe('camera-zone')
+    expect(result.zone).toBe('ride')
+    expect(result.piece).toBe('ride')
+  })
+
+  it('o lado esquerdo da faixa alta devolve crash', () => {
+    const tracker = play(stillFixture('left', 0.6, 0.07), 300)
+    const result = classifyCameraHit(hit('left', 1250), tracker, ASPECT)
+    expect(result.zone).toBe('crash')
+    expect(result.piece).toBe('crash')
+  })
+
+  it('a faixa alta só tem crash e ride, para qualquer dx', () => {
+    const cfg = DEFAULT_CAMERA_ZONES
+    for (const dx of [-2, -cfg.dxSide, -0.01, 0, 0.01, cfg.dxSide, 2]) {
+      expect(['crash', 'ride']).toContain(classifyZone({ dx, dy: cfg.dyHigh - 0.01 }, cfg))
+    }
   })
 })

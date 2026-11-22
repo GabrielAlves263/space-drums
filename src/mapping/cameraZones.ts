@@ -15,16 +15,13 @@ import type { PieceId } from '@/settings/pieces'
  */
 export type CameraZoneId = 'hihat' | 'snare' | 'tom' | 'crash' | 'ride'
 
-/**
- * O kit atual não tem ride: a zona alta do lado direito também toca crash.
- * Quando existir a peça, basta trocar `ride` aqui.
- */
+/** Peça tocada por cada zona. A faixa alta é crash (esquerda) e ride (direita). */
 export const ZONE_PIECE: Record<CameraZoneId, PieceId> = {
   hihat: 'hihat',
   snare: 'snare',
   tom: 'tom',
   crash: 'crash',
-  ride: 'crash',
+  ride: 'ride',
 }
 
 export interface CameraZoneConfig {

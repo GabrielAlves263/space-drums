@@ -148,6 +148,25 @@ function crash() {
   })
 }
 
+function ride() {
+  const noise = noiseGen(89)
+  const wash = (() => {
+    const hp = onePole('high', 4200)
+    const lp = onePole('low', 11000)
+    return (x) => lp(hp(x))
+  })()
+  return render(1.2, (t) => {
+    // Ping metálico curto (a "bolinha" do ride) + wash baixo que some rápido.
+    const ping =
+      (Math.sin(TAU * 3150 * t) * 0.22 + Math.sin(TAU * 4720 * t + 0.6) * 0.16 +
+        Math.sin(TAU * 6890 * t + 1.1) * 0.1) *
+      Math.exp(-t / 0.11)
+    const body = wash(noise()) * 0.38 * Math.exp(-t / 0.42)
+    const attack = Math.min(1, t / 0.002)
+    return Math.tanh((ping + body) * attack * 1.3)
+  })
+}
+
 function tom() {
   let phase = 0
   const noise = noiseGen(71)
@@ -175,6 +194,7 @@ const samples = {
   'hihat-closed.wav': normalize(hihat({ open: false })),
   'hihat-open.wav': normalize(hihat({ open: true })),
   'crash.wav': normalize(crash(), 0.82),
+  'ride.wav': normalize(ride(), 0.8),
   'tom.wav': normalize(tom()),
 }
 

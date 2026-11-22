@@ -7,7 +7,8 @@ import {
   type YawSector,
 } from './yawZones'
 
-const STORAGE_KEY = 'spacedrums:mapping:v1'
+// v2: o ride entrou nos setores de yaw; salvos da v1 ficariam sem a peça.
+const STORAGE_KEY = 'spacedrums:mapping:v2'
 
 const SOURCES: MappingSource[] = ['selected', 'yaw', 'camera']
 
