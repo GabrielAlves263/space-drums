@@ -27,11 +27,29 @@ export const ZONE_PIECE: Record<CameraZoneId, PieceId> = {
 export interface CameraZoneConfig {
   /** Meia-largura da zona central, em larguras de ombro. */
   dxSide: number
-  /** Limite da zona alta; negativo = acima do peito, em larguras de ombro. */
+  /**
+   * Linha que separa a faixa alta (crash/ride) do resto, em larguras de ombro
+   * relativas ao peito. `dy` cresce para baixo: negativo = acima do peito, e um
+   * valor MAIOR (menos negativo) deixa a linha mais BAIXA na tela.
+   */
   dyHigh: number
+  /**
+   * Quanto a ponta da baqueta fica acima do ponto rastreado, em larguras de
+   * ombro. É subtraído do `dy` do ponto classificado (a ponta toca mais alto
+   * que a mão). 0 = sem compensação.
+   */
+  stickOffsetY: number
 }
 
-export const DEFAULT_CAMERA_ZONES: CameraZoneConfig = { dxSide: 0.45, dyHigh: -0.9 }
+/**
+ * Valores iniciais, a calibrar com baquetas reais e o baterista na posição de
+ * uso (os sliders do painel Câmera existem para isso).
+ */
+export const DEFAULT_CAMERA_ZONES: CameraZoneConfig = {
+  dxSide: 0.45,
+  dyHigh: -0.6,
+  stickOffsetY: 0,
+}
 
 /** Largura de ombro de folga para confiança 100% (perto da borda a confiança cai). */
 const FULL_CONFIDENCE_MARGIN = 0.3
@@ -75,6 +93,32 @@ export function zonePoint(rel: BodyRelative, body: BodyAnchor, aspect: number): 
   return { x: body.chest.x - rel.dx * w, y: body.chest.y + (rel.dy * w) / aspect }
 }
 
+/**
+ * Aplica a compensação da ponta da baqueta à posição relativa. É a ÚNICA
+ * conta de compensação: classificação, confiança, painel e overlay usam esta
+ * função, para mostrarem sempre a mesma coisa.
+ */
+export function compensate(rel: BodyRelative, cfg: CameraZoneConfig): BodyRelative {
+  return { dx: rel.dx, dy: rel.dy - cfg.stickOffsetY }
+}
+
+export interface PointZone {
+  /** Posição já compensada. */
+  rel: BodyRelative
+  zone: CameraZoneId
+}
+
+/** Zona de um ponto da imagem (ponta ou punho) para um corpo e uma config. */
+export function zoneOfPoint(
+  p: Point2D,
+  body: BodyAnchor,
+  aspect: number,
+  cfg: CameraZoneConfig = DEFAULT_CAMERA_ZONES,
+): PointZone {
+  const rel = compensate(relativeToBody(p, body, aspect), cfg)
+  return { rel, zone: classifyZone(rel, cfg) }
+}
+
 export function classifyZone(
   { dx, dy }: BodyRelative,
   cfg: CameraZoneConfig = DEFAULT_CAMERA_ZONES,
@@ -100,8 +144,8 @@ export const ZONE_ANCHOR: Record<CameraZoneId, BodyRelative> = {
   hihat: { dx: -0.85, dy: 0.5 },
   snare: { dx: 0, dy: 0.5 },
   tom: { dx: 0.85, dy: 0.5 },
-  crash: { dx: -0.5, dy: -1.4 },
-  ride: { dx: 0.5, dy: -1.4 },
+  crash: { dx: -0.5, dy: -1.0 },
+  ride: { dx: 0.5, dy: -1.0 },
 }
 
 /** `left`/`right` são os ids dos slots do firmware (`d=left`, `d=right`). */
@@ -195,8 +239,7 @@ export function classifyCameraHit(
   const tip = hand.stickTip ?? hand.wrist
   const point: Point2D = { x: tip.x + hand.vx * dt, y: tip.y + hand.vy * dt }
 
-  const rel = relativeToBody(point, body, aspect)
-  const zone = classifyZone(rel, cfg)
+  const { rel, zone } = zoneOfPoint(point, body, aspect, cfg)
   const margin = Math.min(1, zoneMargin(rel, cfg) / FULL_CONFIDENCE_MARGIN)
   const confidence = margin * hand.confidence * (frame.degraded ? DEGRADED_PENALTY : 1)
 

@@ -9,8 +9,7 @@ import type { CameraFrame, HandSide } from './types'
 import { pieceLabel } from '@/settings/pieces'
 import {
   ZONE_PIECE,
-  classifyZone,
-  relativeToBody,
+  zoneOfPoint,
 } from '@/mapping/cameraZones'
 import type { CameraZoneId } from '@/mapping/cameraZones'
 
@@ -75,7 +74,7 @@ function DemoInner() {
                 side: h.side,
                 confidence: h.confidence,
                 zone: latest.body
-                  ? classifyZone(relativeToBody(h.stickTip ?? h.wrist, latest.body, aspect))
+                  ? zoneOfPoint(h.stickTip ?? h.wrist, latest.body, aspect).zone
                   : null,
               }))
             : [],

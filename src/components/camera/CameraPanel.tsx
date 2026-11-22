@@ -3,7 +3,7 @@ import { Camera, CameraOff } from 'lucide-react'
 import { useCamera } from '@/camera/useCamera'
 import type { CameraDiagnostics } from '@/camera/poseTracker'
 import { useMapping } from '@/mapping/useMapping'
-import { ZONE_PIECE, DEFAULT_CAMERA_ZONES, classifyZone, relativeToBody } from '@/mapping/cameraZones'
+import { ZONE_PIECE, DEFAULT_CAMERA_ZONES, zoneOfPoint } from '@/mapping/cameraZones'
 import type { CameraZoneId } from '@/mapping/cameraZones'
 import { pieceLabel } from '@/settings/pieces'
 import { Button } from '@/shared/ui/button'
@@ -47,10 +47,12 @@ export function CameraPanel() {
             ? latest.hands.map((hand) => ({
                 side: hand.side,
                 zone: latest.body
-                  ? classifyZone(
-                      relativeToBody(hand.stickTip ?? hand.wrist, latest.body, aspect),
+                  ? zoneOfPoint(
+                      hand.stickTip ?? hand.wrist,
+                      latest.body,
+                      aspect,
                       DEFAULT_CAMERA_ZONES,
-                    )
+                    ).zone
                   : null,
               }))
             : [],
