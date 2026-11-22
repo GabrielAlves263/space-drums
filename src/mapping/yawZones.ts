@@ -1,6 +1,11 @@
 import type { HitEvent } from '@/hardware/types'
 import type { PieceId } from '@/settings/pieces'
-import type { CameraClassifier, CameraReason, CameraZoneId } from './cameraZones'
+import type {
+  CameraClassifier,
+  CameraReason,
+  CameraZoneConfig,
+  CameraZoneId,
+} from './cameraZones'
 
 /**
  * Fonte que decide qual peça toca.
@@ -46,6 +51,8 @@ export interface MappingSettings {
   pedalPiece: PieceId
   /** Date.now() do último CAL bem-sucedido, ou null. */
   lastCalibrationAt: number | null
+  /** Ajuste manual das zonas do modo câmera (sliders). */
+  cameraZones: CameraZoneConfig
 }
 
 export interface MappingDecision {

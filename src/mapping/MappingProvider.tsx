@@ -4,7 +4,12 @@ import { useCamera } from '@/camera/useCamera'
 import { useSerial } from '@/hardware/useSerial'
 import type { HitEvent } from '@/hardware/types'
 import type { PieceId } from '@/settings/pieces'
-import { DEFAULT_CAMERA_ZONES, classifyCameraHit } from './cameraZones'
+import {
+  classifyCameraHit,
+  defaultCameraZones,
+  patchCameraZones,
+  type CameraZoneConfig,
+} from './cameraZones'
 import { loadMappingSettings, saveMappingSettings } from './mappingConfig'
 import { MappingContext, type MappingContextValue } from './mappingContext'
 import {
@@ -63,6 +68,14 @@ export function MappingProvider({ children }: { children: ReactNode }) {
     }))
   }, [])
 
+  const setCameraZones = useCallback((patch: Partial<CameraZoneConfig>) => {
+    setSettings((prev) => ({ ...prev, cameraZones: patchCameraZones(prev.cameraZones, patch) }))
+  }, [])
+
+  const resetCameraZones = useCallback(() => {
+    setSettings((prev) => ({ ...prev, cameraZones: defaultCameraZones() }))
+  }, [])
+
   const classify = useCallback(
     (hit: HitEvent, fallbackPiece: PieceId) => {
       if (decisions.current.settings !== settings) {
@@ -73,7 +86,7 @@ export function MappingProvider({ children }: { children: ReactNode }) {
       if (cached) return cached
 
       const decision = classifyHit(hit, settings, fallbackPiece, (candidate) =>
-        classifyCameraHit(candidate, tracker, tracker.getVideoAspect(), DEFAULT_CAMERA_ZONES),
+        classifyCameraHit(candidate, tracker, tracker.getVideoAspect(), settings.cameraZones),
       )
       cache.set(hit, decision)
       return decision
@@ -91,9 +104,21 @@ export function MappingProvider({ children }: { children: ReactNode }) {
       setSource,
       setSectors,
       resetSectors,
+      cameraZones: settings.cameraZones,
+      setCameraZones,
+      resetCameraZones,
       classify,
     }),
-    [settings, setPedalPiece, setSource, setSectors, resetSectors, classify],
+    [
+      settings,
+      setPedalPiece,
+      setSource,
+      setSectors,
+      resetSectors,
+      setCameraZones,
+      resetCameraZones,
+      classify,
+    ],
   )
 
   return <MappingContext.Provider value={value}>{children}</MappingContext.Provider>

@@ -3,11 +3,12 @@ import { Camera, CameraOff } from 'lucide-react'
 import { useCamera } from '@/camera/useCamera'
 import type { CameraDiagnostics } from '@/camera/poseTracker'
 import { useMapping } from '@/mapping/useMapping'
-import { ZONE_PIECE, DEFAULT_CAMERA_ZONES, zoneOfPoint } from '@/mapping/cameraZones'
+import { ZONE_PIECE, zoneOfPoint } from '@/mapping/cameraZones'
 import type { CameraZoneId } from '@/mapping/cameraZones'
 import { pieceLabel } from '@/settings/pieces'
 import { Button } from '@/shared/ui/button'
 import { Card } from '@/shared/ui/card'
+import { CameraZoneSliders } from './CameraZoneSliders'
 import { cn } from '@/shared/lib'
 
 interface Live {
@@ -27,7 +28,7 @@ const STATUS_LABEL = {
 
 export function CameraPanel() {
   const { tracker, status, error, start, stop } = useCamera()
-  const { source, setSource } = useMapping()
+  const { source, setSource, cameraZones, setCameraZones, resetCameraZones } = useMapping()
   const [live, setLive] = useState<Live | null>(null)
 
   // Estatísticas a 4 Hz: o painel não re-renderiza a cada frame.
@@ -51,7 +52,7 @@ export function CameraPanel() {
                       hand.stickTip ?? hand.wrist,
                       latest.body,
                       aspect,
-                      DEFAULT_CAMERA_ZONES,
+                      cameraZones,
                     ).zone
                   : null,
               }))
@@ -59,7 +60,7 @@ export function CameraPanel() {
       })
     }, 250)
     return () => window.clearInterval(timer)
-  }, [tracker, status])
+  }, [tracker, status, cameraZones])
 
   const running = status === 'running'
   const diag = running ? live?.diag : undefined
@@ -157,6 +158,19 @@ export function CameraPanel() {
               : '—'}
           </dd>
         </dl>
+      </section>
+
+      <section className="mt-5">
+        <h3 className="text-[11px] font-bold tracking-widest text-neutral-400">AJUSTE DAS ZONAS</h3>
+        <p className="mt-1 mb-3 text-[10px] leading-relaxed text-neutral-500">
+          As linhas no preview se movem na hora e ficam salvas neste navegador. Com as baquetas na
+          mão, ajuste até a ponta cair onde você espera.
+        </p>
+        <CameraZoneSliders
+          zones={cameraZones}
+          onChange={setCameraZones}
+          onReset={resetCameraZones}
+        />
       </section>
 
       <section className="mt-5">

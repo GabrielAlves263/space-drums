@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
 import { useCamera } from '@/camera/useCamera'
 import { drawCameraOverlay } from '@/camera/overlay'
+import { useMapping } from '@/mapping/useMapping'
 import { cn } from '@/shared/lib'
 
 /**
@@ -14,14 +15,22 @@ import { cn } from '@/shared/lib'
  */
 export function CameraDock() {
   const { tracker, status, videoRef, stop } = useCamera()
+  const { cameraZones } = useMapping()
   const canvasRef = useRef<HTMLCanvasElement>(null)
+
+  // O callback de frame lê a config por ref: mexer num slider move as linhas no
+  // próximo frame, sem reassinar o tracker.
+  const zonesRef = useRef(cameraZones)
+  useEffect(() => {
+    zonesRef.current = cameraZones
+  }, [cameraZones])
 
   useEffect(
     () =>
       tracker.onFrame((frame) => {
         const video = videoRef.current
         const canvas = canvasRef.current
-        if (video && canvas) drawCameraOverlay(canvas, video, frame)
+        if (video && canvas) drawCameraOverlay(canvas, video, frame, zonesRef.current)
       }),
     [tracker, videoRef],
   )

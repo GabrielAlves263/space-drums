@@ -53,6 +53,50 @@ export const DEFAULT_CAMERA_ZONES: CameraZoneConfig = {
   stickOffsetY: 0,
 }
 
+/** Faixas aceitas para cada campo (sliders e leitura do localStorage). */
+export const CAMERA_ZONE_LIMITS = {
+  dxSide: { min: 0.2, max: 1.0 },
+  dyHigh: { min: -1.5, max: 0.0 },
+  stickOffsetY: { min: 0, max: 1.0 },
+} as const satisfies Record<keyof CameraZoneConfig, { min: number; max: number }>
+
+export function defaultCameraZones(): CameraZoneConfig {
+  return { ...DEFAULT_CAMERA_ZONES }
+}
+
+function clampField(value: unknown, field: keyof CameraZoneConfig, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+  const { min, max } = CAMERA_ZONE_LIMITS[field]
+  return Math.min(max, Math.max(min, value))
+}
+
+/**
+ * Config válida a partir de qualquer valor: campo ausente ou inválido volta ao
+ * `fallback` (o padrão do código) e valores fora da faixa são limitados.
+ */
+export function sanitizeCameraZones(
+  value: unknown,
+  fallback: CameraZoneConfig = DEFAULT_CAMERA_ZONES,
+): CameraZoneConfig {
+  const candidate =
+    typeof value === 'object' && value !== null
+      ? (value as Partial<Record<keyof CameraZoneConfig, unknown>>)
+      : {}
+  return {
+    dxSide: clampField(candidate.dxSide, 'dxSide', fallback.dxSide),
+    dyHigh: clampField(candidate.dyHigh, 'dyHigh', fallback.dyHigh),
+    stickOffsetY: clampField(candidate.stickOffsetY, 'stickOffsetY', fallback.stickOffsetY),
+  }
+}
+
+/** Aplica uma alteração parcial mantendo a config sempre válida (com clamp). */
+export function patchCameraZones(
+  current: CameraZoneConfig,
+  patch: Partial<CameraZoneConfig>,
+): CameraZoneConfig {
+  return sanitizeCameraZones({ ...current, ...patch }, current)
+}
+
 /** Largura de ombro de folga para confiança 100% (perto da borda a confiança cai). */
 const FULL_CONFIDENCE_MARGIN = 0.3
 const DEGRADED_PENALTY = 0.7

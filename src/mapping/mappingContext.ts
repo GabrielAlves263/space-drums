@@ -1,6 +1,7 @@
 import { createContext } from 'react'
 import type { HitEvent } from '@/hardware/types'
 import type { PieceId } from '@/settings/pieces'
+import type { CameraZoneConfig } from './cameraZones'
 import type { MappingDecision, MappingSource, YawSector } from './yawZones'
 
 export interface MappingContextValue {
@@ -14,6 +15,10 @@ export interface MappingContextValue {
   setSource: (source: MappingSource) => void
   setSectors: (sectors: YawSector[]) => void
   resetSectors: () => void
+  /** Zonas do modo câmera (ajustadas pelos sliders do painel Câmera). */
+  cameraZones: CameraZoneConfig
+  setCameraZones: (patch: Partial<CameraZoneConfig>) => void
+  resetCameraZones: () => void
   classify: (hit: HitEvent, fallbackPiece: PieceId) => MappingDecision
 }
 
