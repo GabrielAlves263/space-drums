@@ -100,8 +100,8 @@ describe('classifyCameraHit', () => {
       {
         version: '1.0',
         fps: 30,
-        // mão direita indo da caixa para o tom (x cru diminui) a 0,0004/ms
-        frames: [frame(t, [hand('right', 0.46, 0.6, t, -0.0004, 0)])],
+        // mão direita indo da caixa para o tom (x cru diminui) a 0,0006/ms
+        frames: [frame(t, [hand('right', 0.44, 0.6, t, -0.0006, 0)])],
       },
       { now: () => 0, loop: false, autoAdvance: false },
     )
@@ -109,7 +109,7 @@ describe('classifyCameraHit', () => {
     tracker.advanceTo(1)
     const atFrame = classifyCameraHit(hit('right', 1), tracker, ASPECT)
     expect(atFrame.piece).toBe('snare')
-    // 120 ms depois do frame: 0,46 − 0,048 = 0,412 → dx ≈ 0,44 … 0,46 de ombro → tom
+    // 150 ms depois do frame: x = 0,44 − 0,09 = 0,35 → dx = 0,75 ombro (> dxSide) → tom
     const later = classifyCameraHit(hit('right', 150), tracker, ASPECT)
     expect(later.piece).toBe('tom')
   })
@@ -143,7 +143,7 @@ describe('classifyCameraHit', () => {
 
   it('cai perto da borda com confiança menor', () => {
     const center = play(stillFixture('left', 0.5, 0.6), 300)
-    const edge = play(stillFixture('left', 0.5 + 0.2 * 0.45, 0.6), 300)
+    const edge = play(stillFixture('left', 0.5 + 0.2 * (DEFAULT_CAMERA_ZONES.dxSide - 0.05), 0.6), 300)
     const c = classifyCameraHit(hit('left', 1250), center, ASPECT)
     const e = classifyCameraHit(hit('left', 1250), edge, ASPECT)
     expect(e.confidence).toBeLessThan(c.confidence)
@@ -327,5 +327,40 @@ describe('overlay: faixa alta só com crash e ride', () => {
     const horizontal = shifted.find((s) => s.y1 === s.y2 && s.x1 === 0 && s.x2 === W)
     expect(horizontal?.y1).toBeCloseTo(expectedY)
     expect(expectedY).toBeGreaterThan(yHigh)
+  })
+})
+
+describe('snare maior, tom menor (dxSide)', () => {
+  const cfg = DEFAULT_CAMERA_ZONES
+
+  it('o novo dxSide é maior que o antigo (0,45)', () => {
+    expect(cfg.dxSide).toBeGreaterThan(0.45)
+  })
+
+  it('dx = 0,55 agora é snare (antes era tom) e dx = 0,65 continua tom', () => {
+    expect(classifyZone({ dx: 0.55, dy: 0.5 }, { ...cfg, dxSide: 0.45 })).toBe('tom')
+    expect(classifyZone({ dx: 0.55, dy: 0.5 }, cfg)).toBe('snare')
+    expect(classifyZone({ dx: 0.65, dy: 0.5 }, cfg)).toBe('tom')
+  })
+
+  it('a zona é simétrica: o hi-hat encolhe junto com o tom', () => {
+    expect(classifyZone({ dx: -0.55, dy: 0.5 }, cfg)).toBe('snare')
+    expect(classifyZone({ dx: -0.65, dy: 0.5 }, cfg)).toBe('hihat')
+  })
+
+  it('classifyCameraHit: mão em dx = 0,55 toca snare com confiança razoável', () => {
+    // dx = 0,55 → x cru = 0,5 − 0,55 × 0,2 = 0,39 (lado direito do baterista)
+    const tracker = play(stillFixture('right', 0.39, 0.62), 300)
+    const result = classifyCameraHit(hit('right', 1250), tracker, ASPECT)
+    expect(result.piece).toBe('snare')
+    expect(result.confidence).toBeGreaterThan(0.1)
+  })
+
+  it('o centro da snare tem confiança máxima numa faixa maior que antes', () => {
+    // Com margem de 0,3 ombro, dx até ±(dxSide − 0,3) já tem confiança plena.
+    const tracker = play(stillFixture('left', 0.5, 0.62), 300)
+    const center = classifyCameraHit(hit('left', 1250), tracker, ASPECT)
+    expect(center.piece).toBe('snare')
+    expect(center.confidence).toBeCloseTo(0.9, 1) // hand.confidence = 0,9
   })
 })

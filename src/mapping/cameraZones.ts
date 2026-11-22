@@ -46,7 +46,9 @@ export interface CameraZoneConfig {
  * uso (os sliders do painel Câmera existem para isso).
  */
 export const DEFAULT_CAMERA_ZONES: CameraZoneConfig = {
-  dxSide: 0.45,
+  // Snare larga (±0,6 ombro) e tom/hi-hat menores. O dxSide é simétrico: o
+  // hi-hat encolhe junto com o tom (se incomodar, separar em dxLeft/dxRight).
+  dxSide: 0.6,
   dyHigh: -0.6,
   stickOffsetY: 0,
 }
