@@ -14,6 +14,8 @@ export interface PlayOptions {
   whenPerfMs?: number
 }
 
+export type ClickTimbre = 'beep' | 'wood' | 'click' | 'bell'
+
 interface Voice {
   source: AudioBufferSourceNode
   gain: GainNode
@@ -228,26 +230,65 @@ export class AudioEngine {
   }
 
   /** Clique do metrônomo, agendado no tempo do AudioContext. */
-  playClick(when: number, accent: boolean): void {
+  playClick(
+    when: number,
+    accent: boolean,
+    timbre: ClickTimbre = 'beep',
+    volume = 1,
+  ): void {
     const ctx = this.ctx
     const bus = this.compressor
     if (!ctx || !bus) return
 
     const start = Math.max(ctx.currentTime, when)
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
+    const level = (accent ? 1 : 0.5) * volume
+    const out = ctx.createGain()
+    out.connect(bus)
 
-    osc.type = 'square'
-    osc.frequency.value = accent ? 1500 : 950
+    const tone = (type: OscillatorType, freq: number, peak: number, decay: number) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = type
+      osc.frequency.value = freq
+      gain.gain.setValueAtTime(0.0001, start)
+      gain.gain.linearRampToValueAtTime(peak * level, start + 0.002)
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + decay)
+      osc.connect(gain)
+      gain.connect(out)
+      osc.start(start)
+      osc.stop(start + decay + 0.015)
+    }
 
-    gain.gain.setValueAtTime(0.0001, start)
-    gain.gain.linearRampToValueAtTime(accent ? 0.18 : 0.09, start + 0.002)
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.045)
-
-    osc.connect(gain)
-    gain.connect(bus)
-    osc.start(start)
-    osc.stop(start + 0.06)
+    switch (timbre) {
+      case 'wood':
+        tone('sine', accent ? 1000 : 700, 0.5, 0.07)
+        break
+      case 'bell':
+        tone('square', accent ? 800 : 540, 0.1, 0.18)
+        tone('square', accent ? 1200 : 810, 0.08, 0.14)
+        break
+      case 'click': {
+        const length = Math.ceil(ctx.sampleRate * 0.03)
+        const buffer = ctx.createBuffer(1, length, ctx.sampleRate)
+        const data = buffer.getChannelData(0)
+        for (let i = 0; i < length; i += 1) {
+          data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / length, 3)
+        }
+        const source = ctx.createBufferSource()
+        const filter = ctx.createBiquadFilter()
+        filter.type = 'bandpass'
+        filter.frequency.value = accent ? 3200 : 2200
+        filter.Q.value = 1.2
+        source.buffer = buffer
+        source.connect(filter)
+        filter.connect(out)
+        source.start(start)
+        out.gain.value = 1.4 * level
+        break
+      }
+      default:
+        tone('square', accent ? 1500 : 950, 0.18, 0.045)
+    }
   }
 
   // -------------------------------------------------------------------------
