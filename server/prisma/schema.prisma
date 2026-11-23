@@ -1,0 +1,103 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Piece {
+  kick
+  snare
+  hihat
+  crash
+  ride
+  tom
+
+  @@map("piece")
+}
+
+enum UserRole {
+  user
+  admin
+
+  @@map("user_role")
+}
+
+// Índices únicos por lower(nickname) / lower(email) e os CHECKs de kit_pieces
+// ficam na migration (SQL manual): o Prisma não os expressa.
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  nickname     String
+  email        String
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(user)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  samples  Sample[]
+  kits     Kit[]
+  settings UserSettings?
+
+  @@map("users")
+}
+
+model Sample {
+  id         String   @id
+  ownerId    String?  @map("owner_id") @db.Uuid
+  piece      Piece
+  label      String
+  fileName   String   @map("file_name")
+  gain       Float    @default(1.0) @db.Real
+  sizeBytes  Int      @map("size_bytes")
+  durationMs Int?     @map("duration_ms")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner     User?      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  kitPieces KitPiece[]
+
+  @@map("samples")
+}
+
+model Kit {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId   String?  @map("owner_id") @db.Uuid
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner    User?          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  pieces   KitPiece[]
+  selected UserSettings[]
+
+  @@map("kits")
+}
+
+model KitPiece {
+  kitId     String @map("kit_id") @db.Uuid
+  piece     Piece
+  sampleId  String @map("sample_id")
+  volume    Int    @db.SmallInt
+  threshold Int    @db.SmallInt
+  pitch     Int    @db.SmallInt
+  pan       Int    @db.SmallInt
+
+  kit    Kit    @relation(fields: [kitId], references: [id], onDelete: Cascade)
+  sample Sample @relation(fields: [sampleId], references: [id], onDelete: Restrict)
+
+  @@id([kitId, piece])
+  @@map("kit_pieces")
+}
+
+model UserSettings {
+  userId        String   @id @map("user_id") @db.Uuid
+  selectedKitId String?  @map("selected_kit_id") @db.Uuid
+  pieces        Json
+  mapping       Json
+  updatedAt     DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  user        User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  selectedKit Kit? @relation(fields: [selectedKitId], references: [id], onDelete: SetNull)
+
+  @@map("user_settings")
+}
