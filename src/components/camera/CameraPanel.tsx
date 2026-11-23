@@ -3,11 +3,12 @@ import { Camera, CameraOff } from 'lucide-react'
 import { useCamera } from '@/camera/useCamera'
 import type { CameraDiagnostics } from '@/camera/poseTracker'
 import { useMapping } from '@/mapping/useMapping'
-import { ZONE_PIECE, DEFAULT_CAMERA_ZONES, classifyZone, relativeToBody } from '@/mapping/cameraZones'
+import { ZONE_PIECE, zoneOfPoint } from '@/mapping/cameraZones'
 import type { CameraZoneId } from '@/mapping/cameraZones'
 import { pieceLabel } from '@/settings/pieces'
 import { Button } from '@/shared/ui/button'
 import { Card } from '@/shared/ui/card'
+import { CameraZoneSliders } from './CameraZoneSliders'
 import { cn } from '@/shared/lib'
 
 interface Live {
@@ -27,7 +28,7 @@ const STATUS_LABEL = {
 
 export function CameraPanel() {
   const { tracker, status, error, start, stop } = useCamera()
-  const { source, setSource } = useMapping()
+  const { source, setSource, cameraZones, setCameraZones, resetCameraZones } = useMapping()
   const [live, setLive] = useState<Live | null>(null)
 
   // Estatísticas a 4 Hz: o painel não re-renderiza a cada frame.
@@ -47,17 +48,19 @@ export function CameraPanel() {
             ? latest.hands.map((hand) => ({
                 side: hand.side,
                 zone: latest.body
-                  ? classifyZone(
-                      relativeToBody(hand.stickTip ?? hand.wrist, latest.body, aspect),
-                      DEFAULT_CAMERA_ZONES,
-                    )
+                  ? zoneOfPoint(
+                      hand.stickTip ?? hand.wrist,
+                      latest.body,
+                      aspect,
+                      cameraZones,
+                    ).zone
                   : null,
               }))
             : [],
       })
     }, 250)
     return () => window.clearInterval(timer)
-  }, [tracker, status])
+  }, [tracker, status, cameraZones])
 
   const running = status === 'running'
   const diag = running ? live?.diag : undefined
@@ -158,6 +161,19 @@ export function CameraPanel() {
       </section>
 
       <section className="mt-5">
+        <h3 className="text-[11px] font-bold tracking-widest text-neutral-400">AJUSTE DAS ZONAS</h3>
+        <p className="mt-1 mb-3 text-[10px] leading-relaxed text-neutral-500">
+          As linhas no preview se movem na hora e ficam salvas neste navegador. Com as baquetas na
+          mão, ajuste até a ponta cair onde você espera.
+        </p>
+        <CameraZoneSliders
+          zones={cameraZones}
+          onChange={setCameraZones}
+          onReset={resetCameraZones}
+        />
+      </section>
+
+      <section className="mt-5">
         <h3 className="text-[11px] font-bold tracking-widest text-neutral-400">COMO USAR</h3>
         <ol className="mt-2 list-decimal space-y-1 pl-4 text-[11px] leading-relaxed text-neutral-400">
           <li>Ligue a câmera e permita o acesso quando o navegador pedir.</li>
@@ -170,7 +186,7 @@ export function CameraPanel() {
         </ol>
         <p className="mt-2 text-[10px] leading-relaxed text-neutral-500">
           Hi-hat à sua esquerda, caixa no centro, tom à direita; mãos bem acima da cabeça tocam
-          crash. O bumbo vem sempre do pedal. A imagem fica só no seu computador: nada é gravado
+          crash (esquerda) ou ride (direita). O bumbo vem sempre do pedal. A imagem fica só no seu computador: nada é gravado
           nem enviado.
         </p>
         {source !== 'camera' && (

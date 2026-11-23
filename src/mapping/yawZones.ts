@@ -1,6 +1,11 @@
 import type { HitEvent } from '@/hardware/types'
 import type { PieceId } from '@/settings/pieces'
-import type { CameraClassifier, CameraReason, CameraZoneId } from './cameraZones'
+import type {
+  CameraClassifier,
+  CameraReason,
+  CameraZoneConfig,
+  CameraZoneId,
+} from './cameraZones'
 
 /**
  * Fonte que decide qual peça toca.
@@ -25,14 +30,16 @@ export interface YawSector {
 }
 
 /**
- * O kit atual não tem ride: o lado direito inteiro vira tom. Se um dia a peça
- * existir, basta trocar o setor para `ride`.
+ * Setores padrão do modo yaw (temporário, sofre drift). O ride ocupa o fim do
+ * lado direito; a divisão tom/ride é uma estimativa inicial para calibrar com o
+ * hardware.
  */
 export const DEFAULT_YAW_SECTORS: YawSector[] = [
   { piece: 'crash', start: -180, end: -60 },
   { piece: 'hihat', start: -60, end: -20 },
   { piece: 'snare', start: -20, end: 20 },
-  { piece: 'tom', start: 20, end: 180 },
+  { piece: 'tom', start: 20, end: 80 },
+  { piece: 'ride', start: 80, end: 180 },
 ]
 
 export const DEFAULT_PEDAL_PIECE: PieceId = 'kick'
@@ -44,6 +51,8 @@ export interface MappingSettings {
   pedalPiece: PieceId
   /** Date.now() do último CAL bem-sucedido, ou null. */
   lastCalibrationAt: number | null
+  /** Ajuste manual das zonas do modo câmera (sliders). */
+  cameraZones: CameraZoneConfig
 }
 
 export interface MappingDecision {

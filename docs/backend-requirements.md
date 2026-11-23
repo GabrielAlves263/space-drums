@@ -59,8 +59,8 @@ Stack: Vite 8, React 19, TypeScript 6, React Router 7, Tailwind v4. Alias `@` �
 | `src/components/auth/useFakeAuth.ts` | `login`, `register`, `logout`, `getToken`. Grava `'mock-token'` em `sd-token` e **ignora** as credenciais. | Trocar por auth real com cookie httpOnly; a chave `sd-token` deixa de existir (seção 9.2). |
 | `src/app/router.tsx` | `RequireAuth` só checa se `getToken()` existe. | Validar sessão via `GET /auth/me` (o cookie não é legível pelo JS); tratar 401. |
 | `src/settings/sampleSettings.ts` | Ajustes por peça. `loadSettings`/`saveSettings` em `spacedrums:settings:v1`. | Sincronizar com `PUT /me/settings` (seção 9.3). |
-| `src/mapping/mappingConfig.ts` | `MappingSettings` em `spacedrums:mapping:v1`. | Idem. |
-| `src/audio/samples.ts` | Catálogo **fixo** `SAMPLES` (8 itens), `sampleById`, `pickSampleId`. | Catálogo vindo da API, com os 8 atuais como fallback (seção 9.4). |
+| `src/mapping/mappingConfig.ts` | `MappingSettings` em `spacedrums:mapping:v2` (a v2 entrou com o ride e as zonas da câmera). | Idem. |
+| `src/audio/samples.ts` | Catálogo **fixo** `SAMPLES` (9 itens), `sampleById`, `pickSampleId`. | Catálogo vindo da API, com os 9 atuais como fallback (seção 9.4). |
 | `src/audio/audioEngine.ts` | `AudioEngine.load` faz `fetch(def.file)` e `decodeAudioData` (linha ~147). | `file` passa a poder ser URL da API (`fetch` com `credentials: 'include'` para samples do usuário; os do sistema são públicos). |
 | `src/mocks/devices.ts` | `mockKits = ['Standard','Rock','Jazz','Electronic']` (só strings). | Substituir por kits reais. |
 | `src/components/dashboard/DashboardLayout.tsx` e `TopBar` | O seletor de kit é decorativo. | Trocar de kit aplica samples + ajustes. |
@@ -72,7 +72,7 @@ Fonte da verdade: o código do front. Se divergirem, o front vence e este docume
 
 ```ts
 // src/settings/pieces.ts
-type PieceId = 'kick' | 'snare' | 'hihat' | 'crash' | 'tom';
+type PieceId = 'kick' | 'snare' | 'hihat' | 'crash' | 'ride' | 'tom';
 
 // src/settings/sampleSettings.ts
 interface PieceSettings {
@@ -87,11 +87,18 @@ type PieceSettingsMap = Record<PieceId, PieceSettings>;
 // src/mapping/yawZones.ts
 type MappingSource = 'selected' | 'yaw' | 'camera';
 interface YawSector { piece: PieceId; start: number; end: number } // graus, start inclusivo, end exclusivo
+// src/mapping/cameraZones.ts — larguras de ombro relativas ao peito
+interface CameraZoneConfig {
+  dxSide: number;       // padrão 0.6,  faixa [0.2, 1.0]  (meia-largura do snare)
+  dyHigh: number;       // padrão -0.6, faixa [-1.5, 0.0] (linha crash/ride; maior = mais baixa)
+  stickOffsetY: number; // padrão 0,    faixa [0, 1.0]    (ponta da baqueta acima da mão)
+}
 interface MappingSettings {
   source: MappingSource;
-  sectors: YawSector[];            // padrão: crash [-180,-60), hihat [-60,-20), snare [-20,20), tom [20,180)
+  sectors: YawSector[];            // padrão: crash [-180,-60), hihat [-60,-20), snare [-20,20), tom [20,80), ride [80,180)
   pedalPiece: PieceId;             // padrão 'kick'; o pedal toca esta peça em qualquer modo
   lastCalibrationAt: number | null; // epoch ms
+  cameraZones: CameraZoneConfig;   // ajuste manual das zonas do modo câmera
 }
 
 // src/audio/samples.ts
@@ -109,6 +116,7 @@ Samples atuais (ids que devem existir no seed, pois já estão gravados nos `loc
 | `hihat-closed` | hihat | HiHat_Closed_01.wav | 0.55 | `hihat-closed.wav` |
 | `hihat-open` | hihat | HiHat_Open_01.wav | 0.5 | `hihat-open.wav` |
 | `crash` | crash | Crash_01.wav | 0.6 | `crash.wav` |
+| `ride` | ride | Ride_01.wav | 0.6 | `ride.wav` |
 | `tom` | tom | Tom_01.wav | 0.9 | `tom.wav` |
 
 > Os `.wav` são sintéticos e podem ser regenerados com `scripts/gen-samples.mjs`. O seed deve copiá-los de `public/samples/` para o `UPLOAD_DIR`. **Mantenha os ids como estão.**
@@ -138,14 +146,14 @@ Prioridade: **M** = obrigatório, **S** = desejável.
 | RF-10 | `GET /me/settings` devolve os ajustes por peça, o mapeamento, o kit selecionado e `updatedAt`. Se o usuário não tiver registro, devolve os padrões. | M |
 | RF-11 | `PUT /me/settings` substitui o conjunto inteiro, valida todos os campos com os limites da seção 2.2 e devolve o novo `updatedAt`. | M |
 | RF-12 | O servidor valida que cada `sampleId` existe, **pertence à peça** correspondente e é acessível ao usuário (do sistema ou dele). | M |
-| RF-13 | O servidor valida que os setores de yaw estão em `[-180, 180]`, com `start < end`, e que a lista não tem sobreposição. | M |
+| RF-13 | O servidor valida que os setores de yaw estão em `[-180, 180]`, com `start < end`, e que a lista não tem sobreposição. Valida também `cameraZones`: cada campo é um número finito dentro da faixa da seção 2.2 (fora da faixa: 422, ou limitar, como o front faz). | M |
 
 ### 3.3 Kits
 
 | ID | Requisito | Prio. |
 |---|---|---|
 | RF-20 | Listar kits visíveis ao usuário: os do sistema e os dele. | M |
-| RF-21 | Um kit tem nome e, para cada uma das 5 peças, um sample e os ajustes (`volume`, `threshold`, `pitch`, `pan`). | M |
+| RF-21 | Um kit tem nome e, para cada uma das 6 peças, um sample e os ajustes (`volume`, `threshold`, `pitch`, `pan`). | M |
 | RF-22 | Kits do sistema (Standard, Rock, Jazz, Electronic) são somente leitura para usuários comuns. | M |
 | RF-23 | O usuário cria, edita, renomeia e exclui os próprios kits. | M |
 | RF-24 | O usuário clona qualquer kit visível (`POST /kits/:id/clone`). O clone é dele e editável. | M |
@@ -176,7 +184,7 @@ Prioridade: **M** = obrigatório, **S** = desejável.
 |---|---|---|
 | RF-50 | `GET /health` (sem auth) devolve 200 quando a API e o banco respondem. | M |
 | RF-51 | OpenAPI 3 publicado em `/docs` (Swagger UI) e `/openapi.json`. | M |
-| RF-52 | Seed idempotente: cria os 8 samples do sistema, os 4 kits do sistema e o admin. | M |
+| RF-52 | Seed idempotente: cria os 9 samples do sistema, os 4 kits do sistema e o admin. | M |
 
 ---
 
@@ -270,7 +278,7 @@ Disco local no `UPLOAD_DIR`, atrás de uma interface `Storage { save, read, dele
 Convenção: tabelas e colunas em `snake_case`, datas em `timestamptz`.
 
 ```sql
-CREATE TYPE piece AS ENUM ('kick','snare','hihat','crash','tom');
+CREATE TYPE piece AS ENUM ('kick','snare','hihat','crash','ride','tom');
 CREATE TYPE user_role AS ENUM ('user','admin');
 
 CREATE TABLE users (
@@ -328,8 +336,8 @@ CREATE TABLE user_settings (
 Regras que o schema sozinho não garante (validar no serviço):
 
 - `kit_pieces.sample_id` precisa ter `samples.piece = kit_pieces.piece` e ser do sistema ou do dono do kit.
-- Todo kit tem **exatamente 5** linhas em `kit_pieces` (uma por peça).
-- `user_settings.pieces` tem as 5 peças e cada `sampleId` é válido e acessível ao usuário; `mapping` segue RF-13.
+- Todo kit tem **exatamente 6** linhas em `kit_pieces` (uma por peça).
+- `user_settings.pieces` tem as 6 peças e cada `sampleId` é válido e acessível ao usuário; `mapping` segue RF-13.
 - Excluir um sample em uso: o `ON DELETE RESTRICT` protege os kits. Para `user_settings.pieces` (JSON, sem FK), a API verifica no serviço e devolve 409.
 
 ### Por que `user_settings` guarda uma cópia de trabalho
@@ -455,7 +463,7 @@ Objeto `Kit`:
 ```json
 {
   "id": "uuid", "name": "Rock", "isSystem": true, "ownerId": null,
-  "pieces": { "kick": { "sampleId": "kick-deep", "volume": 85, "threshold": 94, "pitch": 0, "pan": 0 }, "snare": { }, "hihat": { }, "crash": { }, "tom": { } },
+  "pieces": { "kick": { "sampleId": "kick-deep", "volume": 85, "threshold": 94, "pitch": 0, "pan": 0 }, "snare": { }, "hihat": { }, "crash": { }, "ride": { }, "tom": { } },
   "updatedAt": "..."
 }
 ```
@@ -464,7 +472,7 @@ Objeto `Kit`:
 |---|---|---|
 | `GET /kits` | Lista kits do sistema e do usuário. Do sistema primeiro, depois por nome. | user |
 | `GET /kits/:id` | Detalhe. 404 se for de outro usuário. | user |
-| `POST /kits` | Cria. Corpo: `{ name, pieces }` (5 peças). → 201. | user |
+| `POST /kits` | Cria. Corpo: `{ name, pieces }` (6 peças). → 201. | user |
 | `PUT /kits/:id` | Substitui nome e peças. 403 se for do sistema. | dono |
 | `DELETE /kits/:id` | → 204. 403 se for do sistema. Aplica RF-25. | dono |
 | `POST /kits/:id/clone` | Corpo opcional `{ name }` (padrão: `"<nome> (cópia)"`). → 201 com o novo kit. | user |
@@ -578,7 +586,7 @@ Hoje: `SampleSettingsProvider` e `MappingProvider` carregam do `localStorage` na
 
 **Falha de rede:** manter `dirty = true` e tentar de novo ao voltar a conexão (`online`) ou na próxima edição. Não bloquear a UI nem mostrar erro intrusivo (um indicador discreto "não sincronizado" basta).
 
-**Logout:** não apagar as chaves `spacedrums:*` (o modo Demo e o uso offline dependem delas). Atenção: ao **trocar de usuário**, limpar `spacedrums:settings:v1`, `spacedrums:mapping:v1` e `spacedrums:sync:v1`, para um usuário não herdar os ajustes do outro.
+**Logout:** não apagar as chaves `spacedrums:*` (o modo Demo e o uso offline dependem delas). Atenção: ao **trocar de usuário**, limpar `spacedrums:settings:v1`, `spacedrums:mapping:v2` e `spacedrums:sync:v1`, para um usuário não herdar os ajustes do outro.
 
 > Estratégia de conflito: **o servidor vence**, exceto no caso do passo 3. É simples e suficiente porque normalmente há um único dispositivo ativo por vez. Se for preciso evoluir, trocar por `PUT` condicional (`If-Match`) e responder 409/412.
 
@@ -587,7 +595,7 @@ O `threshold` enviado é o **valor do slider (0..100)**, não o limiar em g. A c
 ### 9.4 Catálogo de samples e kits
 
 **Samples** (`src/audio/samples.ts`):
-1. Manter os 8 atuais como constante `BUILTIN_SAMPLES` (fallback offline; `file` continua `/samples/...`).
+1. Manter os 9 atuais como constante `BUILTIN_SAMPLES` (fallback offline; `file` continua `/samples/...`).
 2. Criar um `SampleCatalogProvider` que expõe `samples: SampleDef[]` e `refresh()`. Autenticado e com API disponível: `GET /samples`, mapear `Sample` → `SampleDef` (`file = fileUrl`, prefixada com a base da API). Sem sessão ou API fora: só `BUILTIN_SAMPLES`. Guardar a última lista em `localStorage` (`spacedrums:samples:v1`) para uso offline.
 3. `sampleById` e `pickSampleId` passam a receber o catálogo (hoje leem o array fixo). Ajustar os chamadores em `sampleSettings.ts`, `useHitPlayback.ts` e na UI do `SamplePanel`.
 4. Regra para `sampleId` desconhecido (sample excluído, por exemplo): cair no padrão da peça, como `pickSampleId` já faz hoje.

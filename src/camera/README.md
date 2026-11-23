@@ -47,10 +47,11 @@ Decisões:
 ## Decisões do app sobre o contrato
 
 1. **Sinal do eixo x.** O contrato descrevia as zonas em x cru, o que colocaria o hi-hat à direita do baterista. O app usa `dx > 0` = lado direito do baterista (x cru invertido), igual à imagem do kit: hi-hat à esquerda, tom à direita.
-2. **Escala de `dy`.** A diferença vertical é multiplicada por `altura/largura` do vídeo antes de dividir pela largura dos ombros. Assim `-0,9` significa 0,9 larguras de ombro de verdade (≈ acima da cabeça).
-3. **Ride.** O kit não tem ride: a zona alta direita também toca crash (`ZONE_PIECE`).
+2. **Escala de `dy`.** A diferença vertical é multiplicada por `altura/largura` do vídeo antes de dividir pela largura dos ombros. Assim os limiares são em larguras de ombro de verdade.
+3. **Ride.** A faixa alta tem só duas zonas: crash (esquerda) e ride (direita), cada uma tocando a sua peça (`ZONE_PIECE`).
 4. **Pedal** é sempre bumbo; a câmera não participa.
 5. A zona é classificada pela **ponta estimada da baqueta**, extrapolada pela velocidade até o instante do HIT.
+6. **Ajuste manual** (`CameraZoneConfig`): `dxSide` (meia-largura do snare, padrão 0,6), `dyHigh` (linha crash/ride, padrão −0,6; maior = linha mais baixa) e `stickOffsetY` (quanto a ponta fica acima da mão, padrão 0, subtraído do `dy`). A conta fica em `compensate()`/`zoneOfPoint()` e vale para classificação, confiança, painel e overlay. Os sliders do painel Câmera (e da `/camera-demo`) salvam os valores no `localStorage`; depois de calibrar, copie-os para `DEFAULT_CAMERA_ZONES`.
 
 ## Gravar o fixture (`public/fixtures/camera-session.json`)
 

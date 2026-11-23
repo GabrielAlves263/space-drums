@@ -1,4 +1,5 @@
 import { isPieceId } from '@/settings/pieces'
+import { defaultCameraZones, sanitizeCameraZones, type CameraZoneConfig } from './cameraZones'
 import {
   DEFAULT_PEDAL_PIECE,
   DEFAULT_YAW_SECTORS,
@@ -7,7 +8,8 @@ import {
   type YawSector,
 } from './yawZones'
 
-const STORAGE_KEY = 'spacedrums:mapping:v1'
+// v2: o ride entrou nos setores de yaw; salvos da v1 ficariam sem a peça.
+const STORAGE_KEY = 'spacedrums:mapping:v2'
 
 const SOURCES: MappingSource[] = ['selected', 'yaw', 'camera']
 
@@ -17,6 +19,7 @@ export function createDefaultMappingSettings(): MappingSettings {
     sectors: DEFAULT_YAW_SECTORS.map((sector) => ({ ...sector })),
     pedalPiece: DEFAULT_PEDAL_PIECE,
     lastCalibrationAt: null,
+    cameraZones: defaultCameraZones(),
   }
 }
 
@@ -68,6 +71,8 @@ export function loadMappingSettings(): MappingSettings {
         parsed.lastCalibrationAt > 0
           ? parsed.lastCalibrationAt
           : null,
+      // Salvos de antes dos sliders não têm o campo: caem no padrão.
+      cameraZones: sanitizeCameraZones(parsed.cameraZones),
     }
   } catch {
     // Storage bloqueado ou JSON inválido: segue com os padrões.
@@ -81,4 +86,12 @@ export function saveMappingSettings(settings: MappingSettings): void {
   } catch {
     /* modo privado / storage cheio */
   }
+}
+
+/**
+ * Grava só as zonas da câmera, preservando o resto do que está salvo. Usado
+ * pela /camera-demo, que não tem MappingProvider.
+ */
+export function persistCameraZones(cameraZones: CameraZoneConfig): void {
+  saveMappingSettings({ ...loadMappingSettings(), cameraZones: sanitizeCameraZones(cameraZones) })
 }

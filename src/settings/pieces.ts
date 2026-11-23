@@ -1,4 +1,4 @@
-export type PieceId = 'kick' | 'snare' | 'hihat' | 'crash' | 'tom'
+export type PieceId = 'kick' | 'snare' | 'hihat' | 'crash' | 'ride' | 'tom'
 
 export interface PieceDef {
   id: PieceId
@@ -12,6 +12,7 @@ export const PIECES: PieceDef[] = [
   { id: 'snare', label: 'SNARE 1', hotspot: { x: 28, y: 47.5, r: 7.5 } },
   { id: 'hihat', label: 'HI-HAT', hotspot: { x: 14, y: 29.5, r: 7 } },
   { id: 'crash', label: 'CRASH 1', hotspot: { x: 41, y: 13, r: 9 } },
+  { id: 'ride', label: 'RIDE 1', hotspot: { x: 81.5, y: 27, r: 10 } },
   { id: 'tom', label: 'TOM 1', hotspot: { x: 82, y: 57, r: 9 } },
 ]
 

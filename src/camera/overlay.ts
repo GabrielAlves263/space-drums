@@ -40,29 +40,34 @@ export function drawCameraOverlay(
 
   const body = frame.body
   if (body) {
-    const edge = (dx: number) => zonePoint({ dx, dy: 0 }, body, aspect).x
-    const yHigh = zonePoint({ dx: 0, dy: cfg.dyHigh }, body, aspect).y
+    // As zonas valem para o ponto COMPENSADO (dy − stickOffsetY). Desenhadas
+    // sobre a ponta/punho "crus", todas as linhas descem stickOffsetY.
+    const raw = (dx: number, dy: number) => zonePoint({ dx, dy: dy + cfg.stickOffsetY }, body, aspect)
+    const xAt = (dx: number) => px(raw(dx, 0).x)
+    const yHigh = py(raw(0, cfg.dyHigh).y)
 
     ctx.strokeStyle = 'rgba(255,255,255,0.55)'
     ctx.fillStyle = 'rgba(255,255,255,0.85)'
     ctx.lineWidth = 2 * unit
     ctx.setLineDash([8 * unit, 8 * unit])
-    for (const dx of [-cfg.dxSide, cfg.dxSide]) {
+    const line = (x1: number, y1: number, x2: number, y2: number) => {
       ctx.beginPath()
-      ctx.moveTo(px(edge(dx)), 0)
-      ctx.lineTo(px(edge(dx)), h)
+      ctx.moveTo(x1, y1)
+      ctx.lineTo(x2, y2)
       ctx.stroke()
     }
-    ctx.beginPath()
-    ctx.moveTo(0, py(yHigh))
-    ctx.lineTo(w, py(yHigh))
-    ctx.stroke()
+    // Faixa alta: só crash | ride, separados por dx = 0.
+    line(xAt(0), 0, xAt(0), yHigh)
+    // Abaixo da linha: hi-hat | snare | tom, separados por ±dxSide.
+    line(xAt(-cfg.dxSide), yHigh, xAt(-cfg.dxSide), h)
+    line(xAt(cfg.dxSide), yHigh, xAt(cfg.dxSide), h)
+    line(0, yHigh, w, yHigh)
     ctx.setLineDash([])
 
     ctx.font = `600 ${14 * unit}px system-ui, sans-serif`
     ctx.textAlign = 'center'
     for (const zone of ZONES) {
-      const a = zonePoint(ZONE_ANCHOR[zone], body, aspect)
+      const a = raw(ZONE_ANCHOR[zone].dx, ZONE_ANCHOR[zone].dy)
       ctx.fillText(pieceLabel(ZONE_PIECE[zone]), px(a.x), py(a.y))
     }
     ctx.beginPath()

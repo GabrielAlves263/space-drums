@@ -3,7 +3,7 @@
 **Versão:** 1.0
 **Data:** 2026-11-20
 **Público:** dev que vai implementar as mudanças (front, sem backend)
-**Status:** especificação pronta para implementar
+**Status:** implementado na branch `feat/ride-zones` (um commit por mudança, ver seção 7). Valores iniciais ainda a calibrar com hardware.
 
 > Fonte da verdade: o código do front. Os números de linha abaixo são aproximados (commit `367f699`). Se divergirem do código, o código vence e este documento deve ser atualizado.
 

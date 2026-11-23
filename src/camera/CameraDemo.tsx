@@ -7,10 +7,13 @@ import { HAND_COLOR, SIDE_LABEL, drawCameraOverlay } from './overlay'
 import type { CameraDiagnostics } from './poseTracker'
 import type { CameraFrame, HandSide } from './types'
 import { pieceLabel } from '@/settings/pieces'
+import { CameraZoneSliders } from '@/components/camera/CameraZoneSliders'
+import { loadMappingSettings, persistCameraZones } from '@/mapping/mappingConfig'
 import {
   ZONE_PIECE,
-  classifyZone,
-  relativeToBody,
+  defaultCameraZones,
+  patchCameraZones,
+  zoneOfPoint,
 } from '@/mapping/cameraZones'
 import type { CameraZoneId } from '@/mapping/cameraZones'
 
@@ -32,6 +35,23 @@ function DemoInner() {
   const [recording, setRecording] = useState(false)
   const [hasRecording, setHasRecording] = useState(false)
   const [snap, setSnap] = useState<Snapshot | null>(null)
+  // Sem MappingProvider aqui: parte do que está salvo e grava de volta, então a
+  // demo serve para calibrar e o dashboard recebe os valores ao abrir.
+  const [zones, setZones] = useState(() => loadMappingSettings().cameraZones)
+  const zonesRef = useRef(zones)
+  useEffect(() => {
+    zonesRef.current = zones
+  }, [zones])
+  const changeZones = (patch: Partial<typeof zones>) => {
+    const next = patchCameraZones(zones, patch)
+    setZones(next)
+    persistCameraZones(next)
+  }
+  const resetZones = () => {
+    const next = defaultCameraZones()
+    setZones(next)
+    persistCameraZones(next)
+  }
 
   const finishRecording = useCallback(() => {
     const rec = recordingRef.current
@@ -49,7 +69,7 @@ function DemoInner() {
     return tracker.onFrame((frame) => {
       const video = videoRef.current
       const canvas = canvasRef.current
-      if (video && canvas) drawCameraOverlay(canvas, video, frame)
+      if (video && canvas) drawCameraOverlay(canvas, video, frame, zonesRef.current)
       const rec = recordingRef.current
       if (rec) {
         rec.push(frame)
@@ -75,14 +95,14 @@ function DemoInner() {
                 side: h.side,
                 confidence: h.confidence,
                 zone: latest.body
-                  ? classifyZone(relativeToBody(h.stickTip ?? h.wrist, latest.body, aspect))
+                  ? zoneOfPoint(h.stickTip ?? h.wrist, latest.body, aspect, zones).zone
                   : null,
               }))
             : [],
       })
     }, 250)
     return () => window.clearInterval(id)
-  }, [tracker])
+  }, [tracker, zones])
 
   useEffect(() => {
     if (status !== 'running') {
@@ -169,6 +189,10 @@ function DemoInner() {
           </dd>
         </dl>
       </div>
+      <div style={styles.zones}>
+        <h2 style={styles.h2}>Ajuste das zonas</h2>
+        <CameraZoneSliders zones={zones} onChange={changeZones} onReset={resetZones} />
+      </div>
       <p style={styles.note}>
         O vídeo é exibido espelhado (selfie); os dados do tracker são crus (sem espelhamento). As
         zonas são as do app (<code>src/mapping/cameraZones.ts</code>), as mesmas usadas no modo
@@ -204,6 +228,8 @@ const styles: Record<string, CSSProperties> = {
   error: { color: '#c0392b', margin: '0 0 8px' },
   warn: { color: '#b7791f', margin: '0 0 8px' },
   note: { fontSize: 12, opacity: 0.7, marginTop: 12 },
+  h2: { fontSize: 14, margin: '0 0 8px' },
+  zones: { maxWidth: 360, marginTop: 16 },
 }
 
 /** Página autônoma (`/camera-demo`): traz seu próprio CameraProvider. */
