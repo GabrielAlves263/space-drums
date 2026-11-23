@@ -1,3 +1,5 @@
+import { api, ApiError } from '@/api/client'
+import type { KitDto } from '@/api/types'
 import { PIECES } from '@/settings/pieces'
 import type { PieceSettingsMap } from '@/settings/sampleSettings'
 import { clonePieces, SYSTEM_KITS, type KitDef } from './kits'
@@ -20,11 +22,13 @@ export class KitError extends Error {
 
 /**
  * Persistência dos kits. `localKitRepository` guarda os kits do usuário no
- * localStorage; quando o backend existir, implementar esta interface com
- * `GET/POST/PUT/DELETE /kits` (docs/backend-requirements.md, 7.4) e trocar o
- * `kitRepository` exportado. A UI não muda.
+ * localStorage (modo convidado/offline); `apiKitRepository` usa
+ * `GET/POST/PUT/DELETE /kits` (docs/backend-requirements.md, 7.4) com sessão.
+ * A UI não muda: `getKitRepository` escolhe pela autenticação.
  */
 export interface KitRepository {
+  /** true = kits no servidor (uuid); false = localStorage. */
+  readonly isRemote: boolean
   /** Kits do sistema primeiro, depois os do usuário por nome. */
   list(): Promise<KitDef[]>
   create(name: string, pieces: PieceSettingsMap): Promise<KitDef>
@@ -94,6 +98,8 @@ function assertNotSystem(id: string): void {
 }
 
 export const localKitRepository: KitRepository = {
+  isRemote: false,
+
   async list() {
     const user = readUserKits().sort((a, b) => a.name.localeCompare(b.name))
     return [...SYSTEM_KITS.map((kit) => ({ ...kit, pieces: clonePieces(kit.pieces) })), ...user]
@@ -141,4 +147,70 @@ export const localKitRepository: KitRepository = {
   },
 }
 
-export const kitRepository: KitRepository = localKitRepository
+const API_ERROR_CODES: Record<number, KitErrorCode> = {
+  403: 'FORBIDDEN',
+  404: 'NOT_FOUND',
+  409: 'CONFLICT',
+  422: 'VALIDATION_ERROR',
+}
+
+/** Erro da API vira KitError (mesmos códigos), mantendo a mensagem do servidor. */
+function toKitError(error: unknown): unknown {
+  if (error instanceof ApiError) {
+    const code = API_ERROR_CODES[error.status]
+    if (code) {
+      const first = Array.isArray(error.details)
+        ? (error.details as { message?: unknown }[])[0]?.message
+        : undefined
+      return new KitError(code, typeof first === 'string' ? first : error.message)
+    }
+  }
+  return error
+}
+
+function fromDto(dto: KitDto): KitDef {
+  return { id: dto.id, name: dto.name, isSystem: dto.isSystem, pieces: dto.pieces }
+}
+
+async function call<T>(task: Promise<T>): Promise<T> {
+  try {
+    return await task
+  } catch (error) {
+    throw toKitError(error)
+  }
+}
+
+export const apiKitRepository: KitRepository = {
+  isRemote: true,
+
+  async list() {
+    return (await call(api<KitDto[]>('/kits'))).map(fromDto)
+  },
+
+  async create(name, pieces) {
+    const clean = normalizeName(name)
+    const dto = await call(
+      api<KitDto>('/kits', { method: 'POST', body: JSON.stringify({ name: clean, pieces }) }),
+    )
+    return fromDto(dto)
+  },
+
+  async update(id, patch) {
+    // O PUT substitui nome e peças juntos: completa o que o patch não traz.
+    const current = patch.name !== undefined && patch.pieces ? null : await call(api<KitDto>(`/kits/${id}`))
+    const body = {
+      name: patch.name === undefined ? current?.name : normalizeName(patch.name),
+      pieces: patch.pieces ?? current?.pieces,
+    }
+    return fromDto(await call(api<KitDto>(`/kits/${id}`, { method: 'PUT', body: JSON.stringify(body) })))
+  },
+
+  async remove(id) {
+    await call(api<void>(`/kits/${id}`, { method: 'DELETE' }))
+  },
+}
+
+/** Com sessão, kits no servidor; sem ela (convidado/offline), no localStorage. */
+export function getKitRepository(authenticated: boolean): KitRepository {
+  return authenticated ? apiKitRepository : localKitRepository
+}

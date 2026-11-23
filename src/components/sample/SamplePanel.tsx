@@ -2,7 +2,9 @@ import { useRef, useState } from 'react'
 import { Play, RotateCcw, Trash2, Upload } from 'lucide-react'
 import { ApiError } from '@/api/client'
 import { sampleRepository, validateUpload } from '@/audio/sampleRepository'
+import { refreshSampleCatalog } from '@/audio/sampleCatalog'
 import { removeRemoteSample, sampleById, upsertRemoteSample } from '@/audio/samples'
+import { useAuth } from '@/components/auth/useAuth'
 import { useAudio } from '@/audio/useAudio'
 import { useSamples } from '@/audio/useSamples'
 import { thresholdFromSlider } from '@/hardware/tuning'
@@ -66,6 +68,7 @@ function panLabel(value: number) {
 
 function uploadErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.status === 409) return 'Limite de samples atingido'
     if (error.status === 413) return 'O servidor recusou: arquivo grande demais'
     if (error.status === 415) return 'O servidor recusou: o arquivo não é um WAV válido'
     return error.message
@@ -75,13 +78,15 @@ function uploadErrorMessage(error: unknown): string {
 
 function SampleUpload({ piece }: { piece: PieceId }) {
   const { settings, update } = useSampleSettings()
+  const { engine } = useAudio()
   const inputRef = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [label, setLabel] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
 
-  const available = sampleRepository.available
+  const { status } = useAuth()
+  const available = sampleRepository.available && status === 'authenticated'
   const selected = sampleById(settings[piece].sampleId)
   const removable = selected?.remote === true && selected.isSystem === false
 
@@ -105,9 +110,17 @@ function SampleUpload({ piece }: { piece: PieceId }) {
     try {
       const created = await sampleRepository.upload({ file, label, piece })
       upsertRemoteSample(created)
-      update(piece, { sampleId: created.id })
+      void refreshSampleCatalog()
       reset()
-      setMessage('Sample enviado')
+      // Só troca a peça se o áudio baixar e decodificar; senão ela ficaria muda.
+      await engine.unlock()
+      const buffer = await engine.load(created.id)
+      if (buffer) {
+        update(piece, { sampleId: created.id })
+        setMessage(`Sample "${created.label}" enviado e selecionado`)
+      } else {
+        setMessage('Sample enviado, mas não foi possível carregar o áudio. Veja o console.')
+      }
     } catch (error) {
       setMessage(uploadErrorMessage(error))
     } finally {
@@ -121,14 +134,21 @@ function SampleUpload({ piece }: { piece: PieceId }) {
     try {
       await sampleRepository.remove(selected.id)
       removeRemoteSample(selected.id)
+      void refreshSampleCatalog()
       setMessage('Sample excluído')
     } catch (error) {
-      const inUse =
+      const usage =
         error instanceof ApiError && error.status === 409 && Array.isArray(error.details)
-          ? (error.details as { kitName?: string }[]).map((d) => d.kitName).filter(Boolean)
+          ? (error.details as { kitName?: string; usedIn?: string }[])
           : []
+      const kits = usage.map((d) => d.kitName).filter(Boolean)
+      const inSettings = usage.some((d) => d.usedIn === 'settings')
       setMessage(
-        inUse.length > 0 ? `Em uso nos kits: ${inUse.join(', ')}` : uploadErrorMessage(error),
+        kits.length > 0
+          ? `Em uso nos kits: ${kits.join(', ')}`
+          : inSettings
+            ? 'Em uso nos seus ajustes: escolha outro sample antes de excluir'
+            : uploadErrorMessage(error),
       )
     } finally {
       setBusy(false)
@@ -148,7 +168,7 @@ function SampleUpload({ piece }: { piece: PieceId }) {
         <button
           type="button"
           disabled={!available || busy}
-          title={available ? 'Enviar um .wav (até 2 MB)' : 'Disponível quando o servidor estiver configurado'}
+          title={available ? 'Enviar um .wav (até 2 MB)' : 'Entre para usar'}
           onClick={() => inputRef.current?.click()}
           className="inline-flex h-9 items-center gap-2 rounded-lg border border-card-border px-3 text-[12px] text-neutral-300 hover:bg-white/5 hover:text-white cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
         >

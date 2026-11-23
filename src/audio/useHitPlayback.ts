@@ -4,6 +4,7 @@ import { useSampleSettings } from '@/settings/useSampleSettings'
 import { useSerial } from '@/hardware/useSerial'
 import { useMapping } from '@/mapping/useMapping'
 import { useAudio } from './useAudio'
+import { defaultSampleId } from './samples'
 
 /**
  * Liga os golpes que chegam da placa ao motor de áudio.
@@ -28,7 +29,12 @@ export function useHitPlayback(piece: PieceId): void {
         const decision = active.classify(hit, active.piece)
         const config = active.settings[decision.piece]
 
-        engine.play(config.sampleId, {
+        // Sample que não carrega (excluído, arquivo ausente): toca o padrão da peça, nunca fica mudo.
+        const sampleId = engine.hasFailed(config.sampleId)
+          ? defaultSampleId(decision.piece)
+          : config.sampleId
+
+        engine.play(sampleId, {
           velocity: hit.velocity,
           volume: config.volume,
           pitch: config.pitch,

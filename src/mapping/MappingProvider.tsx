@@ -16,6 +16,7 @@ import {
   DEFAULT_YAW_SECTORS,
   classifyHit,
   type MappingDecision,
+  type MappingSettings,
   type MappingSource,
   type YawSector,
 } from './yawZones'
@@ -76,6 +77,8 @@ export function MappingProvider({ children }: { children: ReactNode }) {
     setSettings((prev) => ({ ...prev, cameraZones: defaultCameraZones() }))
   }, [])
 
+  const replaceSettings = useCallback((next: MappingSettings) => setSettings(next), [])
+
   const classify = useCallback(
     (hit: HitEvent, fallbackPiece: PieceId) => {
       if (decisions.current.settings !== settings) {
@@ -108,6 +111,8 @@ export function MappingProvider({ children }: { children: ReactNode }) {
       setCameraZones,
       resetCameraZones,
       classify,
+      snapshot: settings,
+      replaceSettings,
     }),
     [
       settings,
@@ -118,6 +123,7 @@ export function MappingProvider({ children }: { children: ReactNode }) {
       setCameraZones,
       resetCameraZones,
       classify,
+      replaceSettings,
     ],
   )
 

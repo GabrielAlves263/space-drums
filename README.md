@@ -4,7 +4,27 @@ Bateria eletrônica com detecção de golpes no próprio microcontrolador (proje
 Um ESP32-C3 lê um acelerômetro MPU-6500, identifica os golpes e envia os eventos por USB serial;
 o app em React recebe esses eventos e toca as amostras de áudio com baixa latência.
 
-Não há backend: a autenticação é simulada e as preferências ficam no `localStorage`.
+O backend (`server/`, Node + Fastify + PostgreSQL) cuida de contas, ajustes por usuário, kits e samples
+enviados. É só uma camada de persistência: o app continua tocando **sem servidor e sem login**
+(modo Demo/convidado), com o `localStorage` como cache.
+
+## Backend (`server/`)
+
+Requisitos e contrato da API: `docs/backend-requirements.md`.
+
+```bash
+# API + Postgres (porta 3333; Swagger em http://localhost:3333/docs)
+docker compose up --build
+
+# Front (outro terminal). O .env.development já aponta para http://localhost:3333/api/v1
+npm run dev
+```
+
+- Abra o front e a API sempre por `localhost` (nunca misture com `127.0.0.1`), senão o cookie de sessão não é enviado.
+- O seed cria os 11 samples e os 4 kits do sistema, e o admin (`SEED_ADMIN_*` em `server/.env.example`; senha padrão `troque-esta-senha`).
+- Desenvolvimento sem Docker para a API: `cd server && cp .env.example .env && npm install && npx prisma migrate deploy && npm run seed && npm run dev` (precisa de um Postgres; `docker compose up db` serve).
+- Testes de integração (Postgres em `localhost:5432`, banco `spacedrums_test` criado sozinho): `cd server && npm test`.
+- Sem `VITE_API_URL` o front funciona como antes: tudo local, sem login.
 
 ## Stack
 
@@ -165,14 +185,15 @@ Para usar gravações reais, basta substituir os `.wav` e atualizar os rótulos 
 
 ## Limitações conhecidas
 
-- Autenticação e persistência de usuário são simuladas; não há backend.
+- A sessão é um JWT simples (7 dias) em cookie `httpOnly`, sem refresh nem revogação no servidor; trocar `JWT_SECRET` invalida todas.
+- O deploy previsto é só local (`localhost`). Fora dele, revisar `COOKIE_SECURE`, `CORS_ORIGINS` e o `SameSite` do cookie.
+- Ao entrar numa conta, os kits criados no modo convidado (localStorage) não migram para o servidor; os ajustes por peça migram só se a conta for nova.
 - O modo `yaw` (A) sofre **gyro drift**: funciona por poucos minutos e exige recalibração.
   Ele é temporário até o módulo de câmera (C) entrar.
 - Os valores iniciais das zonas da câmera (`DEFAULT_CAMERA_ZONES`) são estimativas: calibre com baquetas reais pelos sliders do painel Câmera e copie os valores de volta para o código.
 - A divisão tom/ride do yaw (`[20,80)`/`[80,180)`) é só uma sugestão inicial; o yaw sofre drift.
 - O `dxSide` das zonas da câmera é simétrico: o hi-hat encolhe junto com o tom.
 - O Threshold é configurado por peça, mas hoje é enviado a todas as placas conectadas.
-- O seletor de **Kit** ainda é decorativo: não altera os samples por peça.
 - Web Serial só funciona em Chromium no desktop, em `localhost` ou HTTPS.
 - Os timestamps do firmware são `uint32` em µs (volta a cada ~71 min); o host desembrulha.
 - As amostras são sintéticas e a latência ainda será medida em hardware real.
@@ -182,11 +203,12 @@ Para usar gravações reais, basta substituir os `.wav` e atualizar os rótulos 
 - [ ] Implementar o módulo de câmera (`docs/camera-integration.md`) e a fonte `camera`
 - [ ] Aposentar o modo `yaw` quando a câmera estiver validada
 - [ ] Roteamento peça ↔ dispositivo (duas baquetas e pedal independentes)
-- [ ] Kits funcionais (conjunto de samples por kit)
+- [x] Kits funcionais (conjunto de samples por kit)
 - [ ] Validar latência e drift de clock em sessões longas no hardware real
 - [ ] Testes automatizados do protocolo, da sessão, do classificador e do firmware
-- [ ] Upload de `.wav` e presets por usuário
-- [ ] Auth real + backend
+- [x] Upload de `.wav` e presets por usuário
+- [x] Auth real + backend
+- [ ] Gravação e histórico de sessões/golpes (`docs/backend-requirements.md`, seção 12)
 
 ## Câmera (modo C)
 
