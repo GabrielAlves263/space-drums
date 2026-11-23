@@ -59,7 +59,7 @@ const uint8_t PLOT_MAX_DECIM = 20;
 
 // Inverta se a placa for montada "ao contrário": o yaw deve crescer para a
 // direita do baterista quando ele gira a baqueta em torno do eixo vertical.
-#define YAW_SIGN 1.0f
+#define YAW_SIGN -1.0f // MPU: +Y aponta para a mão, +X para a esquerda => +Z para cima; girar à direita dá ωz < 0
 
 // Movimento tolerado durante o CAL. O critério é a *estabilidade* do sinal,
 // não o valor absoluto: o giroscópio pode ter um bias grande (é justamente o
