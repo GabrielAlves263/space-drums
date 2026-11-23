@@ -302,11 +302,6 @@ export function SamplePanel({ piece }: { piece: PieceId }) {
           display={panLabel(current.pan)}
         />
       </div>
-
-      <p className="mt-4 text-[11px] leading-relaxed text-neutral-500">
-        Threshold alto = mais sensível. O valor em gramas vai para o firmware via{' '}
-        <code className="text-neutral-400">CFG thr=</code> em todas as placas conectadas.
-      </p>
     </Card>
   )
 }

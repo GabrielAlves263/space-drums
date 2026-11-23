@@ -19,16 +19,16 @@ const SOURCE_OPTIONS: { id: MappingSource; label: string; hint: string }[] = [
   {
     id: 'selected',
     label: 'Peça selecionada',
-    hint: 'Sempre toca a peça do seletor. Comportamento antigo.',
+    hint: 'Sempre toca a peça atual.',
   },
   {
     id: 'yaw',
-    label: 'Orientação (A)',
-    hint: 'Usa o yaw da baqueta enviado no HIT. Modo temporário.',
+    label: 'Orientação',
+    hint: 'Usa a orientação da baqueta.',
   },
   {
     id: 'camera',
-    label: 'Câmera (C)',
+    label: 'Câmera',
     hint: 'Usa a posição das baquetas vista pela webcam. Sem câmera ligada, toca a peça selecionada.',
   },
 ]
@@ -217,9 +217,6 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
           <h2 className="text-[13px] font-extrabold tracking-widest text-white">
             MAPEAMENTO
           </h2>
-          <p className="mt-1 text-[11px] text-neutral-500">
-            Como o app decide qual peça cada golpe toca.
-          </p>
         </div>
         <span
           className={cn(
@@ -360,19 +357,6 @@ export function MappingPanel({ piece }: { piece: PieceId }) {
           <Crosshair size={14} />
           {calibrating ? 'Calibrando…' : 'Centralizar na caixa'}
         </Button>
-
-        <p
-          className={cn(
-            'mt-2 rounded-lg border px-3 py-2 text-[10px] leading-relaxed',
-            driftWarning
-              ? 'border-gold/40 bg-gold/5 text-gold'
-              : 'border-card-border bg-black/20 text-neutral-500',
-          )}
-        >
-          O yaw deriva com o tempo — é a limitação do modo A. Recalibre a cada 2–3
-          min. Aponte as baquetas para a caixa e pare: o CAL espera a imobilidade e só
-          então coleta 1 s; movimento durante a coleta aborta.
-        </p>
 
         {calibrating && (
           <p className="mt-2 rounded-lg border border-accent/40 bg-accent/5 px-3 py-2 text-[10px] leading-relaxed text-accent">

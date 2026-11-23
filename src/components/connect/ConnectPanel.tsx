@@ -182,12 +182,6 @@ export function ConnectPanel() {
         ))}
       </div>
 
-      <p className="mt-4 text-[11px] leading-relaxed text-neutral-500">
-        {mode === 'demo'
-          ? 'Firmware simulado: mesmos comandos e mesmo formato de HIT do ESP32. Use o raio para simular golpes.'
-          : 'Abrir a porta reinicia o ESP32-C3; o handshake recomeça sozinho. Feche o Serial Monitor da Arduino IDE antes.'}
-      </p>
-
       <button
         type="button"
         onClick={() => setShowLog((value) => !value)}
