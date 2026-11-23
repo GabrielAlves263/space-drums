@@ -1,6 +1,10 @@
-import { Play, RotateCcw } from 'lucide-react'
-import { samplesForPiece } from '@/audio/samples'
+import { useRef, useState } from 'react'
+import { Play, RotateCcw, Trash2, Upload } from 'lucide-react'
+import { ApiError } from '@/api/client'
+import { sampleRepository, validateUpload } from '@/audio/sampleRepository'
+import { removeRemoteSample, sampleById, upsertRemoteSample } from '@/audio/samples'
 import { useAudio } from '@/audio/useAudio'
+import { useSamples } from '@/audio/useSamples'
 import { thresholdFromSlider } from '@/hardware/tuning'
 import { pieceLabel, type PieceId } from '@/settings/pieces'
 import { useSampleSettings } from '@/settings/useSampleSettings'
@@ -60,12 +64,150 @@ function panLabel(value: number) {
   return value > 0 ? `R${value}` : `L${Math.abs(value)}`
 }
 
+function uploadErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 413) return 'O servidor recusou: arquivo grande demais'
+    if (error.status === 415) return 'O servidor recusou: o arquivo não é um WAV válido'
+    return error.message
+  }
+  return 'Não foi possível enviar'
+}
+
+function SampleUpload({ piece }: { piece: PieceId }) {
+  const { settings, update } = useSampleSettings()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [file, setFile] = useState<File | null>(null)
+  const [label, setLabel] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+
+  const available = sampleRepository.available
+  const selected = sampleById(settings[piece].sampleId)
+  const removable = selected?.remote === true && selected.isSystem === false
+
+  const pick = (next: File | null) => {
+    setFile(next)
+    setMessage(null)
+    if (next && !label) setLabel(next.name.replace(/\.wav$/i, '').slice(0, 40))
+  }
+
+  const reset = () => {
+    setFile(null)
+    setLabel('')
+    if (inputRef.current) inputRef.current.value = ''
+  }
+
+  const send = async () => {
+    const invalid = validateUpload(file, label)
+    if (invalid || !file) return setMessage(invalid)
+
+    setBusy(true)
+    try {
+      const created = await sampleRepository.upload({ file, label, piece })
+      upsertRemoteSample(created)
+      update(piece, { sampleId: created.id })
+      reset()
+      setMessage('Sample enviado')
+    } catch (error) {
+      setMessage(uploadErrorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const remove = async () => {
+    if (!selected || !window.confirm(`Excluir "${selected.label}"?`)) return
+    setBusy(true)
+    try {
+      await sampleRepository.remove(selected.id)
+      removeRemoteSample(selected.id)
+      setMessage('Sample excluído')
+    } catch (error) {
+      const inUse =
+        error instanceof ApiError && error.status === 409 && Array.isArray(error.details)
+          ? (error.details as { kitName?: string }[]).map((d) => d.kitName).filter(Boolean)
+          : []
+      setMessage(
+        inUse.length > 0 ? `Em uso nos kits: ${inUse.join(', ')}` : uploadErrorMessage(error),
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mt-3">
+      <div className="flex items-center gap-2">
+        <input
+          ref={inputRef}
+          type="file"
+          accept=".wav,audio/wav"
+          className="hidden"
+          onChange={(e) => pick(e.target.files?.[0] ?? null)}
+        />
+        <button
+          type="button"
+          disabled={!available || busy}
+          title={available ? 'Enviar um .wav (até 2 MB)' : 'Disponível quando o servidor estiver configurado'}
+          onClick={() => inputRef.current?.click()}
+          className="inline-flex h-9 items-center gap-2 rounded-lg border border-card-border px-3 text-[12px] text-neutral-300 hover:bg-white/5 hover:text-white cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+        >
+          <Upload size={14} />
+          Enviar sample
+        </button>
+        {removable && (
+          <button
+            type="button"
+            disabled={busy}
+            title="Excluir este sample"
+            aria-label="Excluir sample"
+            onClick={() => void remove()}
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-card-border text-neutral-300 hover:bg-white/5 hover:text-white cursor-pointer disabled:opacity-40"
+          >
+            <Trash2 size={14} />
+          </button>
+        )}
+      </div>
+
+      {file && (
+        <div className="mt-2 flex items-center gap-2">
+          <input
+            aria-label="Nome do sample"
+            value={label}
+            maxLength={40}
+            onChange={(e) => setLabel(e.target.value)}
+            className="h-9 min-w-0 flex-1 rounded-lg border border-card-border bg-black/40 px-3 text-[13px] text-neutral-200 outline-none focus:border-gold/60"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void send()}
+            className="h-9 rounded-lg bg-accent px-3 text-[12px] font-bold text-black cursor-pointer disabled:opacity-50"
+          >
+            {busy ? 'Enviando…' : 'Enviar'}
+          </button>
+          <button
+            type="button"
+            onClick={reset}
+            className="h-9 rounded-lg border border-card-border px-3 text-[12px] text-neutral-300 hover:bg-white/5 cursor-pointer"
+          >
+            Cancelar
+          </button>
+        </div>
+      )}
+
+      {message && <p className="mt-2 text-[11px] text-neutral-400">{message}</p>}
+    </div>
+  )
+}
+
 export function SamplePanel({ piece }: { piece: PieceId }) {
   const { settings, update, reset } = useSampleSettings()
   const { preview } = useAudio()
+  const catalog = useSamples()
 
   const current = settings[piece]
-  const samples = samplesForPiece(piece)
+  const samples = catalog.filter((sample) => sample.piece === piece)
   const thresholdG = thresholdFromSlider(current.threshold)
 
   const play = () =>
@@ -115,6 +257,8 @@ export function SamplePanel({ piece }: { piece: PieceId }) {
           <Play size={16} />
         </button>
       </div>
+
+      <SampleUpload piece={piece} />
 
       <div className="mt-6 grid grid-cols-2 gap-6 sm:grid-cols-4">
         <Slider

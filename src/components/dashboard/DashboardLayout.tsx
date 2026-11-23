@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { RotateCcw } from 'lucide-react'
-import { mockKits } from '@/mocks/devices'
+import { KitControls } from '@/components/kits/KitControls'
 import { MockSelect } from '@/shared/ui/select'
 import { TopBar, type PanelId } from './TopBar'
 import { DrumKitView } from './DrumKitView'
@@ -22,7 +22,6 @@ const PIECE_OPTIONS = PIECES.map((piece) => ({ value: piece.id, label: piece.lab
 
 export function DashboardLayout() {
   const [panel, setPanel] = useState<PanelId>('connect')
-  const [kit, setKit] = useState(mockKits[0])
   const [piece, setPiece] = useState<PieceId>('snare')
   const [toast, setToast] = useState<string | null>(null)
 
@@ -82,14 +81,8 @@ export function DashboardLayout() {
       {/* device bar — oculta no modo connect, como nos prints */}
       {panel !== 'connect' && (
         <div className="flex items-center justify-between gap-3 border-b border-card-border px-4 py-2.5 sm:px-6">
-          <div className="flex gap-2">
-            <MockSelect
-              aria-label="Kit"
-              className="w-32"
-              options={mockKits}
-              value={kit}
-              onChange={(e) => setKit(e.target.value)}
-            />
+          <div className="flex flex-wrap gap-2">
+            <KitControls notify={notify} />
             <MockSelect
               aria-label="Peça"
               className="w-32"

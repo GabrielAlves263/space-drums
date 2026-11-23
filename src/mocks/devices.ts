@@ -13,5 +13,3 @@ export const mockDevices: MockDevice[] = [
   { id: 'right', label: 'Baqueta direita', status: 'disconnected' },
   { id: 'pedal', label: 'Pedal bumbo', status: 'disconnected' },
 ]
-
-export const mockKits = ['Standard', 'Rock', 'Jazz', 'Electronic']
