@@ -60,10 +60,11 @@ Stack: Vite 8, React 19, TypeScript 6, React Router 7, Tailwind v4. Alias `@` �
 | `src/app/router.tsx` | `RequireAuth` só checa se `getToken()` existe. | Validar sessão via `GET /auth/me` (o cookie não é legível pelo JS); tratar 401. |
 | `src/settings/sampleSettings.ts` | Ajustes por peça. `loadSettings`/`saveSettings` em `spacedrums:settings:v1`. | Sincronizar com `PUT /me/settings` (seção 9.3). |
 | `src/mapping/mappingConfig.ts` | `MappingSettings` em `spacedrums:mapping:v2` (a v2 entrou com o ride e as zonas da câmera). | Idem. |
-| `src/audio/samples.ts` | Catálogo **fixo** `SAMPLES` (9 itens), `sampleById`, `pickSampleId`. | Catálogo vindo da API, com os 9 atuais como fallback (seção 9.4). |
+| `src/audio/samples.ts` | Catálogo embutido `BUILTIN_SAMPLES` (11 itens), `sampleById`, `pickSampleId`. | Catálogo vindo da API, com os 11 atuais como fallback (seção 9.4). |
 | `src/audio/audioEngine.ts` | `AudioEngine.load` faz `fetch(def.file)` e `decodeAudioData` (linha ~147). | `file` passa a poder ser URL da API (`fetch` com `credentials: 'include'` para samples do usuário; os do sistema são públicos). |
-| `src/mocks/devices.ts` | `mockKits = ['Standard','Rock','Jazz','Electronic']` (só strings). | Substituir por kits reais. |
-| `src/components/dashboard/DashboardLayout.tsx` e `TopBar` | O seletor de kit é decorativo. | Trocar de kit aplica samples + ajustes. |
+| `src/kits/kitRepository.ts` | Interface `KitRepository` + `localKitRepository` (kits do usuário em `spacedrums:kits:v1`; do sistema em `SYSTEM_KITS`, `src/kits/kits.ts`). `KitProvider` aplica o kit em `SampleSettingsProvider.replaceAll`; seleção em `spacedrums:kit:v1`. | Implementar `KitRepository` com `GET/POST/PUT/DELETE /kits` e trocar o `kitRepository` exportado. `KitError` usa os mesmos códigos da API (`CONFLICT`, `FORBIDDEN`, `NOT_FOUND`, `VALIDATION_ERROR`). Na seleção, chamar `POST /me/settings/select-kit` (ids do seed ↔ `system-*`). |
+| `src/audio/sampleRepository.ts`, `src/api/client.ts` | `apiSampleRepository` já implementa `GET/POST/DELETE /samples` conforme o contrato (7.5); `src/api/client.ts` cobre 9.1. Ativos só com `VITE_API_URL` definido (`.env.example`); sem ele o botão "Enviar sample" fica desabilitado. | Subir a API e definir `VITE_API_URL`. Falta chamar `GET /samples` no login e `setRemoteSamples(list)` (`src/audio/samples.ts`) para o catálogo; `pickSampleId` ainda rejeita ids remotos ao carregar o `localStorage` antes do catálogo chegar. |
+| `src/components/kits/KitControls.tsx` | Seletor de kit + salvar/salvar como novo/renomear/excluir. | Sem mudança; só trocar o repositório. |
 | `src/components/auth/LoginForm.tsx`, `RegisterForm.tsx` | Campos `identifier`+`password` e `nickname`+`email`+`password` (mín. 8). | Exibir erros do servidor. |
 
 ### 2.2 Tipos que o backend precisa espelhar
@@ -115,11 +116,13 @@ Samples atuais (ids que devem existir no seed, pois já estão gravados nos `loc
 | `snare-rim` | snare | Snare_Rim_01.wav | 0.8 | `snare-rim.wav` |
 | `hihat-closed` | hihat | HiHat_Closed_01.wav | 0.55 | `hihat-closed.wav` |
 | `hihat-open` | hihat | HiHat_Open_01.wav | 0.5 | `hihat-open.wav` |
-| `crash` | crash | Crash_01.wav | 0.6 | `crash.wav` |
-| `ride` | ride | Ride_01.wav | 0.6 | `ride.wav` |
+| `crash` | crash | Crash_01.wav | 1 | `crash.wav` |
+| `ride` | ride | Ride_01.wav | 1.2 | `ride.wav` |
 | `tom` | tom | Tom_01.wav | 0.9 | `tom.wav` |
+| `snare-vinyl01` | snare | Snare_Vinyl_01.wav | 0.65 | `snare-vinyl01.wav` |
+| `tom-short` | tom | Tom_Short_01.wav | 0.9 | `tom-short.wav` |
 
-> Os `.wav` são sintéticos e podem ser regenerados com `scripts/gen-samples.mjs`. O seed deve copiá-los de `public/samples/` para o `UPLOAD_DIR`. **Mantenha os ids como estão.**
+> Parte dos `.wav` é sintética (`scripts/gen-samples.mjs`); `crash`, `ride`, `snare-vinyl01` e `tom-short` são arquivos manuais, que o script não gera. O seed deve copiá-los de `public/samples/` para o `UPLOAD_DIR`. **Mantenha os ids como estão.**
 
 ---
 
@@ -184,7 +187,7 @@ Prioridade: **M** = obrigatório, **S** = desejável.
 |---|---|---|
 | RF-50 | `GET /health` (sem auth) devolve 200 quando a API e o banco respondem. | M |
 | RF-51 | OpenAPI 3 publicado em `/docs` (Swagger UI) e `/openapi.json`. | M |
-| RF-52 | Seed idempotente: cria os 9 samples do sistema, os 4 kits do sistema e o admin. | M |
+| RF-52 | Seed idempotente: cria os 11 samples do sistema, os 4 kits do sistema e o admin. | M |
 
 ---
 

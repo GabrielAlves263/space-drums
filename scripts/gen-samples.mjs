@@ -1,6 +1,7 @@
 // Gera as amostras de bateria usadas pela interface (public/samples/*.wav).
 // São sintéticas: o objetivo é ter timbre e dinâmica críveis sem depender de
-// arquivos de terceiros. Rodar: node scripts/gen-samples.mjs
+// arquivos de terceiros. crash.wav, ride.wav, snare-vinyl01.wav e tom-short.wav
+// são arquivos manuais e NÃO são gerados aqui. Rodar: node scripts/gen-samples.mjs
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -101,20 +102,6 @@ function kick({ startFreq, endFreq, pitchTau, bodyTau, duration }) {
   })
 }
 
-function snare({ crack = 0.9, tone = 1, duration = 0.42, gentle = false }) {
-  const noise = noiseGen(23)
-  const highpass = onePole('high', 1400)
-  return render(duration, (t) => {
-    const body =
-      (Math.sin(TAU * 185 * t) + 0.6 * Math.sin(TAU * 331 * t)) *
-      Math.exp(-t / (gentle ? 0.12 : 0.085)) *
-      0.45 *
-      tone
-    const hiss = highpass(noise()) * Math.exp(-t / (gentle ? 0.26 : 0.17)) * crack
-    return Math.tanh((body + hiss) * 1.5)
-  })
-}
-
 function hihat({ open = false }) {
   const noise = noiseGen(37)
   const highpass = onePole('high', 6800)
@@ -130,40 +117,57 @@ function hihat({ open = false }) {
   })
 }
 
-function crash() {
-  const noise = noiseGen(53)
-  const highpass = onePole('high', 3800)
-  const bandpass = (() => {
-    const hp = onePole('high', 2500)
-    const lp = onePole('low', 9000)
-    return (x) => lp(hp(x))
-  })()
-  return render(1.9, (t) => {
-    const n = highpass(noise()) * 0.7 + bandpass(noise()) * 0.8
-    const shimmer =
-      Math.sin(TAU * 4200 * t + 1.3) * 0.08 +
-      Math.sin(TAU * 6300 * t + 0.7) * 0.06
-    const attack = Math.min(1, t / 0.004)
-    return Math.tanh((n + shimmer) * Math.exp(-t / 0.85) * attack * 1.2)
+/** Passa-banda simples (passa-alta em cascata com passa-baixa). */
+function bandpass(low, high) {
+  const hp = onePole('high', low)
+  const hp2 = onePole('high', low)
+  const lp = onePole('low', high)
+  const lp2 = onePole('low', high)
+  return (x) => lp2(lp(hp2(hp(x))))
+}
+
+function snare({
+  pitch = 190,
+  bodyTau = 0.07,
+  bodyLevel = 0.7,
+  wireTau = 0.13,
+  wireLevel = 0.85,
+  duration = 0.4,
+  seed = 23,
+}) {
+  const noise = noiseGen(seed)
+  const clickNoise = noiseGen(seed + 1)
+  const wires = bandpass(1500, 9500)
+  const clickFilter = onePole('high', 2500)
+  let phase = 0
+  return render(duration, (t) => {
+    // Pele: queda rápida de afinação no ataque + segundo modo do casco.
+    const freq = pitch * (1 + 0.45 * Math.exp(-t / 0.011))
+    phase += (TAU * freq) / SR
+    const body =
+      (Math.sin(phase) + 0.45 * Math.sin(phase * 1.59 + 0.4)) *
+      Math.exp(-t / bodyTau) *
+      bodyLevel
+    // Esteira: ruído filtrado com leve ataque e decaimento em duas etapas.
+    const env = 0.65 * Math.exp(-t / wireTau) + 0.35 * Math.exp(-t / (wireTau * 0.3))
+    const hiss = wires(noise()) * env * wireLevel * 2.2
+    const click = clickFilter(clickNoise()) * Math.exp(-t / 0.0018) * 0.7
+    return Math.tanh((body + hiss + click) * 1.25)
   })
 }
 
-function ride() {
-  const noise = noiseGen(89)
-  const wash = (() => {
-    const hp = onePole('high', 4200)
-    const lp = onePole('low', 11000)
-    return (x) => lp(hp(x))
-  })()
-  return render(1.2, (t) => {
-    // Ping metálico curto (a "bolinha" do ride) + wash baixo que some rápido.
-    const ping =
-      (Math.sin(TAU * 3150 * t) * 0.22 + Math.sin(TAU * 4720 * t + 0.6) * 0.16 +
-        Math.sin(TAU * 6890 * t + 1.1) * 0.1) *
-      Math.exp(-t / 0.11)
-    const body = wash(noise()) * 0.38 * Math.exp(-t / 0.42)
-    const attack = Math.min(1, t / 0.002)
-    return Math.tanh((ping + body) * attack * 1.3)
+/** Aro: "tock" seco e agudo, quase sem esteira. */
+function rimshot() {
+  const noise = noiseGen(31)
+  const band = bandpass(1800, 7500)
+  return render(0.22, (t) => {
+    const tones =
+      Math.sin(TAU * 455 * t) * Math.exp(-t / 0.045) * 0.6 +
+      Math.sin(TAU * 1180 * t + 0.5) * Math.exp(-t / 0.028) * 0.45 +
+      Math.sin(TAU * 1930 * t + 1.2) * Math.exp(-t / 0.02) * 0.3
+    const burst = band(noise()) * Math.exp(-t / 0.03) * 1.1
+    const tick = noise() * Math.exp(-t / 0.0012) * 0.6
+    return Math.tanh((tones + burst + tick) * 1.6)
   })
 }
 
@@ -189,12 +193,10 @@ const samples = {
   'kick-deep.wav': normalize(
     kick({ startFreq: 120, endFreq: 40, pitchTau: 0.04, bodyTau: 0.31, duration: 0.8 }),
   ),
-  'snare-crack.wav': normalize(snare({ crack: 1, tone: 1 })),
-  'snare-rim.wav': normalize(snare({ crack: 1.5, tone: 0.45, duration: 0.18, gentle: true })),
+  'snare-crack.wav': normalize(snare({})),
+  'snare-rim.wav': normalize(rimshot()),
   'hihat-closed.wav': normalize(hihat({ open: false })),
   'hihat-open.wav': normalize(hihat({ open: true })),
-  'crash.wav': normalize(crash(), 0.82),
-  'ride.wav': normalize(ride(), 0.8),
   'tom.wav': normalize(tom()),
 }
 

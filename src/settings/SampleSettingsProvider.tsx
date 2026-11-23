@@ -31,9 +31,11 @@ export function SampleSettingsProvider({ children }: { children: ReactNode }) {
     }))
   }, [])
 
+  const replaceAll = useCallback((next: PieceSettingsMap) => setSettings(next), [])
+
   const value = useMemo<SampleSettingsContextValue>(
-    () => ({ settings, update, reset }),
-    [settings, update, reset],
+    () => ({ settings, update, reset, replaceAll }),
+    [settings, update, reset, replaceAll],
   )
 
   return (

@@ -1,5 +1,5 @@
 import type { PieceId } from '@/settings/pieces'
-import { SAMPLES, sampleById } from './samples'
+import { getSamples, sampleById } from './samples'
 
 export interface PlayOptions {
   /** 0..127, como o firmware manda. */
@@ -129,7 +129,7 @@ export class AudioEngine {
   }
 
   async loadAll(): Promise<void> {
-    await Promise.all(SAMPLES.map((sample) => this.load(sample.id)))
+    await Promise.all(getSamples().map((sample) => this.load(sample.id)))
   }
 
   async load(sampleId: string): Promise<AudioBuffer | null> {
@@ -146,7 +146,7 @@ export class AudioEngine {
       const ctx = await this.unlock()
       if (!ctx) return null
 
-      const response = await fetch(def.file)
+      const response = await fetch(def.file, def.remote ? { credentials: 'include' } : undefined)
       if (!response.ok) throw new Error(`HTTP ${response.status} em ${def.file}`)
 
       const buffer = await ctx.decodeAudioData(await response.arrayBuffer())
