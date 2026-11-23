@@ -25,12 +25,15 @@ npm run dev
 - Desenvolvimento sem Docker para a API: `cd server && cp .env.example .env && npm install && npx prisma migrate deploy && npm run seed && npm run dev` (precisa de um Postgres; `docker compose up db` serve).
 - Testes de integração (Postgres em `localhost:5432`, banco `spacedrums_test` criado sozinho): `cd server && npm test`.
 - Sem `VITE_API_URL` o front funciona como antes: tudo local, sem login.
+- Depois de mudar código em `server/`, reconstrua a imagem: `docker compose up -d --build api` (ou rode a API local com `npm run dev`).
+- Administração: entre com o admin do seed e use o ícone de escudo no topo (`/admin`).
 
 ## Stack
 
 - Vite + React 19 + TypeScript
 - Tailwind CSS v4 + componentes estilo shadcn (`src/shared/ui`)
-- React Router DOM (rotas + guard fake via `localStorage`)
+- React Router DOM (rotas protegidas por sessão: `RequireAuth`, `RequireAdmin`)
+- Backend em `server/`: Fastify + Prisma + PostgreSQL (JWT em cookie `httpOnly`)
 - Web Serial API (Chrome/Edge no desktop) + transporte mock para desenvolvimento
 - Web Audio API (uma única `AudioContext`, agendamento por timestamp)
 - MediaPipe Pose Landmarker (`@mediapipe/tasks-vision`) rodando no navegador para a câmera
@@ -44,13 +47,15 @@ npm run dev      # http://localhost:5173
 npm run build    # valida tsc + gera dist/
 npm run preview  # serve o build
 npm run lint     # oxlint
-npm test         # vitest (mapeamento, zonas da câmera, módulo de câmera)
+npm test         # vitest do front (mapeamento, câmera, sincronização, kits)
 ```
 
 Para usar a câmera, baixe uma vez o modelo e o WASM (veja [Câmera](#câmera-modo-c)):
 `npm run camera:assets:first-run`.
 
-Qualquer login/cadastro libera o acesso (mock: grava `sd-token` no `localStorage`).
+Com a API no ar (veja [Backend](#backend-server)), cadastre uma conta em `/register`. Sem ela, use
+**Entrar sem conta** na tela de login: o app toca normalmente, só sem sincronização, kits do servidor
+e envio de samples. Sem `VITE_API_URL` o app abre direto nesse modo.
 
 ### Conectando a placa
 
@@ -85,12 +90,15 @@ Circuito, ligações e detalhes do protocolo: [HELP.md](HELP.md).
 
 | Rota         | Tela                                            |
 | ------------ | ----------------------------------------------- |
-| `/login`     | Entrar (apelido/email + senha)                  |
+| `/login`     | Entrar (apelido/email + senha) ou entrar sem conta |
 | `/register`  | Crie sua conta (apelido + email + senha mín 8)  |
 | `/dashboard` | Shell + painel lateral trocável                 |
 | `/camera-demo` | Teste isolado da câmera (protegida)          |
+| `/admin`     | Kits e samples do sistema (só administradores)  |
 
-`/dashboard` é protegida por `RequireAuth` — sem token redireciona para `/login`.
+`/dashboard` e `/camera-demo` pedem sessão válida, modo offline (API fora do ar com sessão anterior)
+ou modo convidado; sem nenhum deles redirecionam para `/login`. A sessão vem de `GET /auth/me`: o
+token fica só no cookie `httpOnly`, o JS nunca o lê. `/admin` redireciona ao dashboard quem não é admin.
 
 ## Dashboard
 
@@ -101,8 +109,9 @@ Shell único (`DashboardLayout`) com 5 painéis no lado direito, trocados pelos 
   diagnóstico das linhas seriais.
 - **Sample** (`components/sample`) — sample por peça, sliders de Volume, Threshold, Pitch e Panning,
   botão de ouvir e restaurar padrões. O **Threshold** é invertido em relação ao firmware
-  (slider alto = mais sensível): `thr_g = 3,0 − (slider/100)×2,5`. Os ajustes são persistidos
-  por peça em `localStorage`.
+  (slider alto = mais sensível): `thr_g = 3,0 − (slider/100)×2,5`. Os ajustes são gravados
+  na hora em `localStorage` e, com sessão, sincronizados com a conta (`PUT /me/settings`, com debounce).
+  Dá para enviar um `.wav` próprio (até 2 MB) e excluí-lo; o seletor de **Kit** aplica os samples e ajustes do kit.
 - **Metronome** (`components/metronome`) — 4/4, BPM (padrão 90), play com clique no downbeat,
   +/- e reset, com agendamento por look-ahead no `AudioContext`.
 - **Mapeamento** (`components/mapping` + `src/mapping`) — escolhe como o golpe vira peça
@@ -158,7 +167,8 @@ src/
   app/                 # router
   pages/               # Login, Register, Dashboard
   components/
-    auth/              # layout, forms, useFakeAuth
+    auth/              # AuthProvider/useAuth, layout, forms, dica de sessão
+    admin/             # painéis de samples e kits do sistema
     dashboard/         # layout, TopBar, DrumKitView
     connect/           # painel de dispositivos
     sample/            # painel de samples e ajustes por peça
@@ -166,22 +176,27 @@ src/
   hardware/            # protocolo, DeviceSession, sincronismo de clock, transportes (webSerial, mock)
   audio/               # AudioContext, engine, banco de amostras e hooks de playback
   mapping/             # fonte de mapeamento, setores de yaw, classificação e persistência
-  settings/            # peças, preferências por peça e persistência
+  settings/            # peças, preferências por peça, persistência e sincronização com a API
+  kits/                # kits do sistema/usuário (repositório local e via API)
+  api/                 # cliente HTTP (cookie + CSRF) e tipos das respostas
   shared/              # ui (button, input, card, select) e lib (cn)
-  mocks/               # slots de dispositivo e nomes de kit
+  mocks/               # slots de dispositivo
   assets/              # bateria.png
+server/                # API (Fastify + Prisma + Postgres), seed, testes
+docs/                  # requisitos do backend, integração da câmera
+docker-compose.yml     # api + postgres
 ```
 
 ## Amostras
 
-`src/audio/samples.ts` descreve as 9 amostras de `public/samples/` (duas de kick, duas de snare,
-duas de hi-hat, crash, ride e tom). Elas são sintéticas e podem ser regeradas com:
+`src/audio/samples.ts` descreve as 11 amostras embutidas de `public/samples/` (fallback offline; o seed
+do backend usa os mesmos ids). Parte delas é sintética e pode ser regerada com:
 
 ```bash
 node scripts/gen-samples.mjs
 ```
 
-Para usar gravações reais, basta substituir os `.wav` e atualizar os rótulos em `src/audio/samples.ts`.
+Para trocar um timbre embutido, substitua o `.wav` mantendo o `id` (ele fica gravado nos ajustes e kits dos usuários). Samples enviados por usuários e pelo admin vêm da API e entram no catálogo ao entrar na conta.
 
 ## Limitações conhecidas
 
@@ -189,7 +204,7 @@ Para usar gravações reais, basta substituir os `.wav` e atualizar os rótulos 
 - O deploy previsto é só local (`localhost`). Fora dele, revisar `COOKIE_SECURE`, `CORS_ORIGINS` e o `SameSite` do cookie.
 - Ao entrar numa conta, os kits criados no modo convidado (localStorage) não migram para o servidor; os ajustes por peça migram só se a conta for nova.
 - O modo `yaw` (A) sofre **gyro drift**: funciona por poucos minutos e exige recalibração.
-  Ele é temporário até o módulo de câmera (C) entrar.
+  Ele é temporário até o módulo de câmera entrar.
 - Os valores iniciais das zonas da câmera (`DEFAULT_CAMERA_ZONES`) são estimativas: calibre com baquetas reais pelos sliders do painel Câmera e copie os valores de volta para o código.
 - A divisão tom/ride do yaw (`[20,80)`/`[80,180)`) é só uma sugestão inicial; o yaw sofre drift.
 - O `dxSide` das zonas da câmera é simétrico: o hi-hat encolhe junto com o tom.
@@ -200,12 +215,13 @@ Para usar gravações reais, basta substituir os `.wav` e atualizar os rótulos 
 
 ## Próximos passos
 
-- [ ] Implementar o módulo de câmera (`docs/camera-integration.md`) e a fonte `camera`
+- [x] Implementar o módulo de câmera (`docs/camera-integration.md`) e a fonte `camera`
 - [ ] Aposentar o modo `yaw` quando a câmera estiver validada
 - [ ] Roteamento peça ↔ dispositivo (duas baquetas e pedal independentes)
 - [x] Kits funcionais (conjunto de samples por kit)
 - [ ] Validar latência e drift de clock em sessões longas no hardware real
-- [ ] Testes automatizados do protocolo, da sessão, do classificador e do firmware
+- [x] Testes automatizados do classificador (yaw e câmera), da câmera, dos kits e da sincronização
+- [ ] Testes automatizados do protocolo, da `DeviceSession` e do firmware
 - [x] Upload de `.wav` e presets por usuário
 - [x] Auth real + backend
 - [ ] Gravação e histórico de sessões/golpes (`docs/backend-requirements.md`, seção 12)
