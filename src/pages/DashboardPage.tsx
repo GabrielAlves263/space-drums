@@ -5,6 +5,7 @@ import { SerialProvider } from '@/hardware/SerialProvider'
 import { KitProvider } from '@/kits/KitProvider'
 import { MappingProvider } from '@/mapping/MappingProvider'
 import { SampleSettingsProvider } from '@/settings/SampleSettingsProvider'
+import { SettingsSync } from '@/settings/SettingsSync'
 
 export function DashboardPage() {
   return (
@@ -14,6 +15,7 @@ export function DashboardPage() {
           <SerialProvider>
             <CameraProvider>
               <MappingProvider>
+                <SettingsSync />
                 <DashboardLayout />
               </MappingProvider>
             </CameraProvider>

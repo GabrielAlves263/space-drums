@@ -52,6 +52,8 @@ export class AudioEngine {
 
   private buffers = new Map<string, AudioBuffer>()
   private loading = new Map<string, Promise<AudioBuffer | null>>()
+  /** Ids que já falharam ao carregar: quem toca pode cair no padrão da peça. */
+  private failed = new Set<string>()
   private voices = new Map<string, Voice[]>()
 
   private perfAnchor = 0
@@ -128,6 +130,11 @@ export class AudioEngine {
     return ctx
   }
 
+  /** true se o último carregamento deste sample falhou (ou ele não existe no catálogo). */
+  hasFailed(sampleId: string): boolean {
+    return this.failed.has(sampleId)
+  }
+
   async loadAll(): Promise<void> {
     await Promise.all(getSamples().map((sample) => this.load(sample.id)))
   }
@@ -140,20 +147,29 @@ export class AudioEngine {
     if (pending) return pending
 
     const def = sampleById(sampleId)
-    if (!def) return null
+    if (!def) {
+      // Pode ser só o catálogo ainda não ter chegado da API: não marca como falha.
+      console.warn('[audio] sample fora do catálogo:', sampleId)
+      return null
+    }
 
     const task = (async () => {
       const ctx = await this.unlock()
-      if (!ctx) return null
+      if (!ctx) {
+        console.warn('[audio] AudioContext indisponível; não carreguei', sampleId)
+        return null
+      }
 
       const response = await fetch(def.file, def.remote ? { credentials: 'include' } : undefined)
       if (!response.ok) throw new Error(`HTTP ${response.status} em ${def.file}`)
 
       const buffer = await ctx.decodeAudioData(await response.arrayBuffer())
       this.buffers.set(sampleId, buffer)
+      this.failed.delete(sampleId)
       return buffer
     })().catch((error: unknown) => {
       console.warn('[audio] falha ao carregar', def.file, error)
+      this.failed.add(sampleId)
       return null
     })
 

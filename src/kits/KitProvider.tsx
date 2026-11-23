@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { api } from '@/api/client'
+import type { SettingsDto } from '@/api/types'
+import { useAuth } from '@/components/auth/useAuth'
 import { useSampleSettings } from '@/settings/useSampleSettings'
+import { syncStore } from '@/settings/syncStore'
 import { KitContext, type KitContextValue } from './kitContext'
-import { kitRepository } from './kitRepository'
+import { getKitRepository, localKitRepository } from './kitRepository'
 import { clonePieces, SYSTEM_KITS, type KitDef } from './kits'
 
 const SELECTED_KEY = 'spacedrums:kit:v1'
@@ -31,23 +35,33 @@ function saveSelectedId(id: string | null): void {
  */
 export function KitProvider({ children }: { children: ReactNode }) {
   const { settings, replaceAll } = useSampleSettings()
-  const [kits, setKits] = useState<KitDef[]>(SYSTEM_KITS)
+  const { status } = useAuth()
+  const authenticated = status === 'authenticated'
+  const [kits, setKits] = useState<KitDef[]>(authenticated ? [] : SYSTEM_KITS)
   const [selectedId, setSelectedId] = useState<string | null>(loadSelectedId)
+  // Kits do servidor valem enquanto a lista veio dele; se falhar, volta ao local.
+  const [remote, setRemote] = useState(false)
+  const repository = getKitRepository(authenticated && remote)
 
   useEffect(() => {
     let alive = true
-    kitRepository
+    getKitRepository(authenticated)
       .list()
       .then((list) => {
-        if (alive) setKits(list)
+        if (!alive) return
+        setKits(list)
+        setRemote(authenticated)
       })
       .catch(() => {
-        /* mantém só os do sistema */
+        if (!alive) return
+        // Servidor inalcançável: trabalha com os kits locais.
+        setRemote(false)
+        void localKitRepository.list().then((list) => alive && setKits(list))
       })
     return () => {
       alive = false
     }
-  }, [])
+  }, [authenticated])
 
   const choose = useCallback((id: string | null) => {
     setSelectedId(id)
@@ -55,7 +69,14 @@ export function KitProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // Id salvo que não existe mais (kit excluído): cai em "nenhum selecionado".
-  const selectedKit = kits.find((kit) => kit.id === selectedId) ?? null
+  // Ids antigos `system-rock` valem como o kit do sistema de mesmo nome (no servidor
+  // os kits têm uuid).
+  const selectedKit =
+    kits.find((kit) => kit.id === selectedId) ??
+    (selectedId?.startsWith('system-')
+      ? kits.find((kit) => kit.isSystem && kit.name.toLowerCase() === selectedId.slice(7))
+      : undefined) ??
+    null
 
   const select = useCallback(
     (id: string) => {
@@ -63,8 +84,18 @@ export function KitProvider({ children }: { children: ReactNode }) {
       if (!kit) return
       replaceAll(clonePieces(kit.pieces))
       choose(kit.id)
+
+      if (!repository.isRemote) return
+      // Servidor copia os ajustes do kit para a cópia de trabalho dele; a resposta
+      // confirma a versão. Se falhar, o sync normal reenvia como edição.
+      api<SettingsDto>('/me/settings/select-kit', {
+        method: 'POST',
+        body: JSON.stringify({ kitId: kit.id }),
+      })
+        .then((dto) => syncStore.acknowledge(dto))
+        .catch(() => undefined)
     },
-    [kits, replaceAll, choose],
+    [kits, replaceAll, choose, repository],
   )
 
   const upsert = useCallback((kit: KitDef) => {
@@ -86,36 +117,46 @@ export function KitProvider({ children }: { children: ReactNode }) {
 
   const saveAsNew = useCallback(
     async (name: string) => {
-      const kit = await kitRepository.create(name, settings)
+      const kit = await repository.create(name, settings)
       upsert(kit)
       choose(kit.id)
     },
-    [settings, upsert, choose],
+    [settings, upsert, choose, repository],
   )
 
   const saveToCurrent = useCallback(async () => {
     const kit = requireUserKit()
-    upsert(await kitRepository.update(kit.id, { pieces: settings }))
-  }, [requireUserKit, settings, upsert])
+    upsert(await repository.update(kit.id, { pieces: settings }))
+  }, [requireUserKit, settings, upsert, repository])
 
   const rename = useCallback(
     async (name: string) => {
       const kit = requireUserKit()
-      upsert(await kitRepository.update(kit.id, { name }))
+      upsert(await repository.update(kit.id, { name }))
     },
-    [requireUserKit, upsert],
+    [requireUserKit, upsert, repository],
   )
 
   const removeCurrent = useCallback(async () => {
     const kit = requireUserKit()
-    await kitRepository.remove(kit.id)
+    await repository.remove(kit.id)
     setKits((prev) => prev.filter((item) => item.id !== kit.id))
     choose(null)
-  }, [requireUserKit, choose])
+  }, [requireUserKit, choose, repository])
 
   const value = useMemo<KitContextValue>(
-    () => ({ kits, selectedKit, select, saveAsNew, saveToCurrent, rename, removeCurrent }),
-    [kits, selectedKit, select, saveAsNew, saveToCurrent, rename, removeCurrent],
+    () => ({
+      kits,
+      selectedKit,
+      selectedKitId: selectedId,
+      select,
+      restoreSelection: choose,
+      saveAsNew,
+      saveToCurrent,
+      rename,
+      removeCurrent,
+    }),
+    [kits, selectedKit, selectedId, select, choose, saveAsNew, saveToCurrent, rename, removeCurrent],
   )
 
   return <KitContext.Provider value={value}>{children}</KitContext.Provider>
