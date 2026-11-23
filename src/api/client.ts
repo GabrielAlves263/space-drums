@@ -9,6 +9,11 @@ const rawBase = import.meta.env.VITE_API_URL as string | undefined
 export const API_BASE: string | null = rawBase ? rawBase.replace(/\/+$/, '') : null
 export const apiEnabled = API_BASE !== null
 
+/** Disparado no `window` quando uma chamada autenticada volta 401. */
+export const UNAUTHORIZED_EVENT = 'sd:unauthorized'
+// /auth/me trata o próprio 401 (é assim que descobre que não há sessão).
+const AUTH_PATHS = new Set(['/auth/login', '/auth/register', '/auth/me'])
+
 export class ApiError extends Error {
   readonly status: number
   readonly code: string
@@ -49,6 +54,10 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (response.status === 204) return undefined as T
 
   const body: unknown = await response.json().catch(() => null)
+  if (response.status === 401 && !AUTH_PATHS.has(path)) {
+    // Sessão expirada no meio do uso: o AuthProvider limpa o usuário e volta ao login.
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+  }
   if (!response.ok) {
     const error = (body as { error?: { code?: string; message?: string; details?: unknown } } | null)
       ?.error
