@@ -122,6 +122,29 @@ No palco central, a bateria é clicável: escolher uma peça pelo hotspot toca o
 e define a peça de fallback. O flash do golpe segue a peça **identificada** pelo mapeamento.
 O botão **Recalibrar Posição** envia `CAL` a todos os dispositivos conectados.
 
+### Tocar pelo teclado
+
+No `/dashboard` a bateria também toca pelo teclado, com ou sem dispositivo conectado. As teclas são
+fixas, aparecem sobre cada peça e estão definidas em `src/keyboard/keymap.ts`:
+
+| Peça | Tecla |
+|---|---|
+| Bumbo | `Espaço` |
+| Caixa | `S` ou `J` (alterne para fazer rufos) |
+| Hi-hat | `A` |
+| Crash | `W` |
+| Ride | `O` |
+| Tom | `K` |
+
+- Cada tecla toca sempre a sua peça, com os ajustes dela (sample, volume, pitch e panning). Não passa
+  pela fonte de mapeamento nem muda a peça selecionada.
+- O teclado não mede força: a velocity é 100, ou 127 (acento) com `Shift`.
+- Segurar uma tecla toca uma vez só. Alguns teclados não registram certas combinações simultâneas.
+- As teclas não tocam com o foco num campo de texto ou numa lista de seleção (clique fora para
+  voltar a tocar), nem junto com `Ctrl`, `Alt` ou `Win`.
+- No dashboard o `Espaço` é só do bumbo: para acionar um botão em foco, use `Enter`. Caixas de
+  marcação ficam acessíveis apenas pelo clique.
+
 Um golpe recebido (`HIT d=... v=... t=... yaw=... pitch=...`) é convertido do relógio do
 dispositivo para `performance.now()`, compensando a latência de saída do áudio.
 
@@ -176,6 +199,7 @@ src/
   hardware/            # protocolo, DeviceSession, sincronismo de clock, transportes (webSerial, mock)
   audio/               # AudioContext, engine, banco de amostras e hooks de playback
   mapping/             # fonte de mapeamento, setores de yaw, classificação e persistência
+  keyboard/            # mapa de teclas e hook para tocar pelo teclado
   settings/            # peças, preferências por peça, persistência e sincronização com a API
   kits/                # kits do sistema/usuário (repositório local e via API)
   api/                 # cliente HTTP (cookie + CSRF) e tipos das respostas

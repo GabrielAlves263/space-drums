@@ -1,14 +1,18 @@
 import { useHitPulse } from '@/hardware/useSerial'
+import { keysForPiece } from '@/keyboard/keymap'
+import type { KeyboardPulses } from '@/keyboard/useKeyboardPlayback'
 import { useMapping } from '@/mapping/useMapping'
 import { PIECES, type PieceId } from '@/settings/pieces'
 import { cn } from '@/shared/lib'
 
 export function DrumKitView({
   dimmed,
+  keyboardPulses,
   selected,
   onSelect,
 }: {
   dimmed: boolean
+  keyboardPulses: KeyboardPulses
   selected: PieceId
   onSelect: (piece: PieceId) => void
 }) {
@@ -33,15 +37,22 @@ export function DrumKitView({
 
         {PIECES.map((piece) => {
           const isSelected = piece.id === selected
+          const keys = keysForPiece(piece.id)
+          const keyNames = keys.map((binding) => binding.label).join(' ou ')
+          const keyPulse = keyboardPulses[piece.id]
+          const flashClass = cn(
+            'hit-flash pointer-events-none absolute -inset-2 rounded-full border-2',
+            isSelected ? 'border-accent' : 'border-gold',
+          )
 
           return (
             <button
               key={piece.id}
               type="button"
               onClick={() => onSelect(piece.id)}
-              aria-label={`Tocar ${piece.label}`}
+              aria-label={`Tocar ${piece.label} (tecla ${keyNames})`}
               aria-pressed={isSelected}
-              title={piece.label}
+              title={`${piece.label} (tecla ${keyNames})`}
               style={{
                 left: `${piece.hotspot.x}%`,
                 top: `${piece.hotspot.y}%`,
@@ -56,14 +67,22 @@ export function DrumKitView({
               )}
             >
               {piece.id === flashPiece && pulse && (
-                <span
-                  key={pulse.nonce}
-                  className={cn(
-                    'hit-flash pointer-events-none absolute -inset-2 rounded-full border-2',
-                    isSelected ? 'border-accent' : 'border-gold',
-                  )}
-                />
+                <span key={`device-${pulse.nonce}`} className={flashClass} />
               )}
+              {keyPulse !== undefined && (
+                <span key={`keyboard-${keyPulse}`} className={flashClass} />
+              )}
+
+              <span className="pointer-events-none absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 gap-0.5">
+                {keys.map((binding) => (
+                  <kbd
+                    key={binding.code}
+                    className="rounded border border-white/25 bg-black/70 px-1 font-sans text-[9px] font-bold leading-4 text-white/90 sm:text-[10px]"
+                  >
+                    {binding.label}
+                  </kbd>
+                ))}
+              </span>
 
               <span
                 className={cn(
