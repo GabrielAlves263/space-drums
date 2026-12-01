@@ -16,6 +16,7 @@ import { useSampleSettings } from '@/settings/useSampleSettings'
 import { PIECES, type PieceId } from '@/settings/pieces'
 import { useHitPlayback } from '@/audio/useHitPlayback'
 import { useAudio } from '@/audio/useAudio'
+import { useKeyboardPlayback } from '@/keyboard/useKeyboardPlayback'
 import { cn } from '@/shared/lib'
 
 const PIECE_OPTIONS = PIECES.map((piece) => ({ value: piece.id, label: piece.label }))
@@ -30,6 +31,9 @@ export function DashboardLayout() {
   const { preview } = useAudio()
 
   useHitPlayback(piece)
+  const keyboardPulses = useKeyboardPlayback()
+  // Quem já tocou pelo teclado está usando o kit, mesmo sem dispositivo.
+  const playedByKeyboard = Object.keys(keyboardPulses).length > 0
 
   const devices = useMemo(
     () =>
@@ -108,7 +112,12 @@ export function DashboardLayout() {
 
       <main className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-4 p-4 sm:p-6 lg:grid-cols-[1fr_400px]">
         <section className="relative flex flex-col rounded-3xl">
-          <DrumKitView dimmed={!connected} selected={piece} onSelect={selectPiece} />
+          <DrumKitView
+            dimmed={!connected && !playedByKeyboard}
+            keyboardPulses={keyboardPulses}
+            selected={piece}
+            onSelect={selectPiece}
+          />
 
           <div className="flex justify-center pb-4">
             <button
